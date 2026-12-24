@@ -1,0 +1,24 @@
+[overlay] rootfs: /home/deepseekharness/debianforerhai/build/debian-rootfs
+[overlay] overlay: /home/deepseekharness/debianforerhai/build/overlay
+[verify] INFO: base regulatory.db present (Debian wireless-regdb; overlay does not overwrite it)
+[verify] INFO: kernel modules: 1560 .ko
+[verify] INFO: firmware files: 6645
+[verify] INFO: symlink audit: no symlink escapes the rootfs
+[verify] INFO: ELF dependency check: 6 binaries, all NEEDED sonames resolve in the rootfs
+[verify] INFO: versioned symbol needs checked against target libc/libstdc++/protobuf-c/libgcc
+[verify] INFO: systemd unit binaries: all ExecStart/ExecStop/ExecCondition paths resolve (fcitx5 optional, fastrpc node runtime)
+[verify] INFO: gschemas.compiled contains the tablet-charge/kimpanel extension schemas
+[verify] INFO: hwdb query: pogo/Bluetooth cover keymap resolves (ID_INPUT_KEYBOARD=1, KEYBOARD_KEY_c0224=esc) from etc/udev/hwdb.bin
+[verify] INFO: vainfo: libva 1.22 (VA-API 1.22) opened v4l2_drv_video.so and resolved the driver init (__vaDriverInit_1_0 alias); the probe then fails only because this host has no iris /dev/video* nodes (expected)
+[verify] summary: 0 failures, 0 warnings, 10 checks
+[overlay] done.
+[overlay] notes:
+  * Sensor registry is per-unit data and is not shipped. Until it is imported the
+    sensor stack stays inactive by design:
+      erhai-sensors-import-registry <copy of /mnt/vendor/persist/sensors> [--socinfo <copy of /sys/devices/soc0>]
+      then reboot.
+  * Bluetooth/Wi-Fi identities are derived on first boot into /var/lib/erhai/.
+  * GNOME 48: erhai-torch and charge-indicator are enabled system-wide by
+    99_erhai-extensions.gschema.override; kimpanel is installed but needs Fcitx 5.
+  * Run "erhai-audio-speaker status" / "erhai-bt-address --show" / "erhai-wifi-address --show"
+    on the device to inspect the stack.

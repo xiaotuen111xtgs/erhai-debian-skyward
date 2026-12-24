@@ -1,0 +1,2 @@
+id=debian name=Debian 13 version=13 (trixie) filesystem=ext4 init=/sbin/init minimum=8000000000
+boot=100663296 init_boot=true vendor_boot=100663296 root=8000000000 least=8000000000

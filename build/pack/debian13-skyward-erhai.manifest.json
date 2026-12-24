@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "package": "debian13-skyward-erhai",
+  "id": "debian",
+  "name": "Debian 13",
+  "version": "13 (trixie)",
+  "files": {
+    "boot.img": {
+      "bytes": 100663296,
+      "sha256": "784d6456c7d743b0524d9c8cf346132e319220d439bbf6dee9b48ba1c21771b1"
+    },
+    "init_boot.img": {
+      "bytes": 3674112,
+      "sha256": "729a266e919721e55ffdf3f26ab7b76b93800528df5194f2874e19a2e65b33b3"
+    },
+    "vendor_boot.img": {
+      "bytes": 100663296,
+      "sha256": "76898966f15294106a01eb00aaa3ad4aafef2a5910fac6a42b6fc27a2e836931"
+    },
+    "rootfs.img": {
+      "bytes": 8000000000,
+      "sha256": "f9a04f7713f974a73aee78eceba4d1ab3ec2c0ab415bfacd00a5e0252be06ef7"
+    }
+  },
+  "zip": {
+    "bytes": 2342268661,
+    "sha256": "95465d672706f04568a7963e88a71c0d01cfd655196a4fcc9710e0f85dacbb7b"
+  },
+  "rootfs": {
+    "filesystem": "ext4",
+    "minimum": 8000000000
+  }
+}

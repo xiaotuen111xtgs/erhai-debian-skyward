@@ -1,0 +1,718 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# skyward-to-android -- return an erhai (OnePlus Pad 2 Pro) tablet from Debian
+# to its Android system on the Skyward dual-boot layout.
+#
+# Skyward keeps the two systems' boot sets in the phone's userdata and swaps
+# them through the active A/B slot. Debian runs its mainline kernel and DTB
+# out of the active slot, so Skyward's own recovery may not come up under
+# that kernel. This script is the reliable way back: it writes the saved
+# Android boot set (boot, init_boot, vendor_boot and, when present, dtbo)
+# straight into the active slot's partitions, reads them back and verifies
+# their SHA-256, clears Skyward's "the other system occupies this slot"
+# state so the recovery UI stays consistent, and reboots into Android.
+#
+# Nothing on the host is touched under --dev-dir: partitions are plain files,
+# metadata is a fixture directory, and reboots are suppressed.
+
+set -u
+
+PROG=skyward-to-android
+
+case $0 in
+	*/*) _self=$0 ;;
+	*) _self=$(command -v -- "$0" 2>/dev/null) || _self=$0 ;;
+esac
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$_self")" && pwd)
+unset _self
+for _lib in "$SCRIPT_DIR/skyward-switch-common.sh" /usr/sbin/skyward-switch-common.sh; do
+	if [ -r "$_lib" ]; then
+		. "$_lib"
+		break
+	fi
+done
+if [ -z "${SWITCH_COMMON_VERSION:-}" ]; then
+	printf '%s: error: cannot find skyward-switch-common.sh next to %s\n' "$PROG" "$SCRIPT_DIR" >&2
+	exit 1
+fi
+unset _lib
+
+# ---------------------------------------------------------------------------
+# Options and defaults
+
+FROM=
+FROM_STORE=0
+NO_STORE=0
+USERDATA_OPT=
+CUSTOM_ANDROID_DIR=${SKYWARD_CUSTOM_ANDROID_DIR:-/usr/share/erhai-dualboot/android-custom}
+SYSTEM_ID=${SKYWARD_SYSTEM_ID:-$DEFAULT_SYSTEM_ID}
+METADATA_DIR=
+LOG_FILE_OPT=
+SLOT_OPT=
+DEV_DIR=
+NO_STATE=0
+FORCE=1
+DRY_RUN=0
+NO_REBOOT=0
+CLEAR_BCB=0
+REBOOT_ARGUMENT=
+TMPWORK=
+BCB_MISC=
+
+usage() {
+	cat <<'EOF'
+Usage: skyward-to-android [OPTIONS]
+
+Restore the saved Android boot set to the active slot, verify it, clear
+Skyward's "other system occupies the slot" state, and reboot into Android.
+Run as root on Debian. Nothing is written with --dry-run.
+
+Options:
+  --from DIR          Android image directory, used as-is. By default the
+                      script prefers /usr/share/erhai-dualboot/android-custom
+                      (an overlay: put only boot.img there for a custom kernel;
+                      missing images come from the bundled set), then the
+                      Android boot set Skyward saved in its userdata store,
+                      then /usr/share/erhai-dualboot/android, then
+                      android-backup/ next to this script.
+  --from-store        force using the Android boot set Skyward saved in its
+                      store (requires /metadata/skyward/systems.toml)
+  --no-store          do not try the Skyward store; use custom/bundled images
+  --userdata PATH     userdata partition/image to read the store from
+                      (default: /dev/block/by-name/userdata; with --dev-dir:
+                      DIR/userdata; env SKYWARD_USERDATA)
+  --slot _a|_b        assert the active slot; must agree with detected
+                      evidence (GPT bit 50, androidboot.slot_suffix)
+  --force             zero-pad images smaller than their partitions up to the
+                      whole partition (default). Never allows a too-large
+                      image, and never overrides a SHA mismatch.
+  --no-force          require every image to equal its partition size exactly
+                      (the old pre-2026-12 default); shorter images are
+                      refused instead of zero-padded.
+  --no-state          do not read or patch /metadata/skyward/systems.toml
+  --system-id ID      Skyward system id that must own the state before it is
+                      patched (default: debian; env SKYWARD_SYSTEM_ID)
+  --metadata-dir DIR  metadata root for tests; state is DIR/skyward/systems.toml
+  --dev-dir DIR       resolve partitions as plain files in DIR (boot_a,
+                      init_boot_a, vendor_boot_a, dtbo_a, misc) with a slot
+                      fixture in DIR/slot; never touches real partitions,
+                      /metadata or the reboot path
+  --clear-bcb         clear a pending bootloader control block in misc before
+                      rebooting (only the first 2048 bytes; also supported
+                      under --dry-run as a plan)
+  --no-reboot         write and verify, but do not reboot
+  --dry-run           write nothing (partitions, BCB, state); print the plan
+  --log-file PATH     log file (default: /var/log/skyward-switch.log when
+                      root and not --dev-dir; env SKYWARD_SWITCH_LOG)
+  -h, --help          show this help
+
+Exit codes:
+  0  success (including a requested --no-reboot / --dry-run)
+  1  usage or system setup error
+  2  active slot cannot be determined unambiguously
+  3  preflight refused (missing/corrupt image, SHA mismatch, partition or
+     size mismatch); nothing was written
+  4  a partition write/read-back or BCB operation failed; do not reboot
+  5  images are restored and verified, but the reboot command failed
+
+The image directory must contain boot.img, init_boot.img and vendor_boot.img;
+dtbo.img is written when present. If SHA256SUMS exists, every image written
+must be listed there and match. By default shorter images are zero-padded to
+the partition (use --no-force to require exact sizes).
+EOF
+}
+
+cleanup() {
+	metadata_cleanup
+	if [ -n "${TMPWORK:-}" ] && [ -d "$TMPWORK" ]; then
+		rm -rf "$TMPWORK"
+	fi
+	TMPWORK=
+}
+trap cleanup EXIT
+trap 'exit 130' HUP INT TERM
+
+# Build an effective image directory from the custom overlay folder: files
+# present there (boot.img is enough for a custom kernel) win; missing ones come
+# from the bundled Android set. A fresh SHA256SUMS is written for the result;
+# if the custom folder has its own SHA256SUMS, files it lists must match.
+android_custom_merge() {
+	acm_custom=$1
+	if [ -n "${SKYWARD_ANDROID_BASE_DIR:-}" ]; then
+		acm_base=$SKYWARD_ANDROID_BASE_DIR
+	else
+		acm_base=$(android_image_dir_default 2>/dev/null || true)
+	fi
+	acm_out=$TMPWORK/android-custom
+	rm -rf "$acm_out" || return 1
+	mkdir -p "$acm_out" || return 1
+	acm_used=
+	for acm_n in boot init_boot vendor_boot; do
+		if [ -f "$acm_custom/$acm_n.img" ]; then
+			if [ -f "$acm_custom/SHA256SUMS" ]; then
+				sums_check "$acm_custom" "$acm_n.img" || {
+					warn "custom $acm_n.img failed its SHA256SUMS: ${SUMS_ERROR:-mismatch}"
+					return 1
+				}
+			fi
+			cp -f "$acm_custom/$acm_n.img" "$acm_out/$acm_n.img" || return 1
+			acm_used="$acm_used $acm_n"
+		elif [ -n "$acm_base" ] && [ -f "$acm_base/$acm_n.img" ]; then
+			cp -f "$acm_base/$acm_n.img" "$acm_out/$acm_n.img" || return 1
+		else
+			warn "custom Android set has no $acm_n.img and no bundled image to fall back to"
+			return 1
+		fi
+	done
+	acm_dtbo=0
+	if [ -f "$acm_custom/dtbo.img" ]; then
+		if [ -f "$acm_custom/SHA256SUMS" ]; then
+			sums_check "$acm_custom" dtbo.img || {
+				warn "custom dtbo.img failed its SHA256SUMS: ${SUMS_ERROR:-mismatch}"
+				return 1
+			}
+		fi
+		cp -f "$acm_custom/dtbo.img" "$acm_out/dtbo.img" || return 1
+		acm_dtbo=1
+		acm_used="$acm_used dtbo"
+	elif [ -n "$acm_base" ] && [ -f "$acm_base/dtbo.img" ]; then
+		cp -f "$acm_base/dtbo.img" "$acm_out/dtbo.img" || return 1
+		acm_dtbo=1
+	fi
+	: > "$acm_out/SHA256SUMS" || return 1
+	for acm_n in boot init_boot vendor_boot; do
+		acm_h=$(sha_of_file "$acm_out/$acm_n.img") || return 1
+		printf '%s  %s.img\n' "$acm_h" "$acm_n" >> "$acm_out/SHA256SUMS" || return 1
+	done
+	if [ "$acm_dtbo" = 1 ]; then
+		acm_h=$(sha_of_file "$acm_out/dtbo.img") || return 1
+		printf '%s  dtbo.img\n' "$acm_h" >> "$acm_out/SHA256SUMS" || return 1
+	fi
+	printf '%s\n' "custom Android set: using$acm_used from $acm_custom (other images from ${acm_base:-custom only})" >&2
+	printf '%s\n' "$acm_out"
+}
+
+while [ $# -gt 0 ]; do
+	case $1 in
+		--from)
+			[ $# -ge 2 ] && [ -n "$2" ] || fail 1 "--from needs a directory"
+			FROM=$2
+			shift
+			;;
+		--from=*)
+			FROM=${1#--from=}
+			[ -n "$FROM" ] || fail 1 "--from needs a directory"
+			;;
+		--from-store) FROM_STORE=1 ;;
+		--no-store) NO_STORE=1 ;;
+		--userdata)
+			[ $# -ge 2 ] && [ -n "$2" ] || fail 1 "--userdata needs a path"
+			USERDATA_OPT=$2
+			shift
+			;;
+		--userdata=*)
+			USERDATA_OPT=${1#--userdata=}
+			[ -n "$USERDATA_OPT" ] || fail 1 "--userdata needs a path"
+			;;
+		--slot)
+			[ $# -ge 2 ] || fail 1 "--slot needs _a or _b"
+			SLOT_OPT=$(normalize_slot "$2") || fail 1 "invalid --slot '$2' (expected _a or _b)"
+			shift
+			;;
+		--slot=*)
+			SLOT_OPT=$(normalize_slot "${1#--slot=}") || fail 1 "invalid --slot '${1#--slot=}' (expected _a or _b)"
+			;;
+		--force) FORCE=1 ;;
+		--no-force) FORCE=0 ;;
+		--no-state) NO_STATE=1 ;;
+		--clear-bcb) CLEAR_BCB=1 ;;
+		--no-reboot) NO_REBOOT=1 ;;
+		--dry-run)
+			DRY_RUN=1
+			NO_REBOOT=1
+			;;
+		--system-id)
+			[ $# -ge 2 ] && [ -n "$2" ] || fail 1 "--system-id needs a value"
+			SYSTEM_ID=$2
+			shift
+			;;
+		--system-id=*)
+			SYSTEM_ID=${1#--system-id=}
+			[ -n "$SYSTEM_ID" ] || fail 1 "--system-id needs a value"
+			;;
+		--metadata-dir)
+			[ $# -ge 2 ] && [ -n "$2" ] || fail 1 "--metadata-dir needs a directory"
+			METADATA_DIR=$2
+			shift
+			;;
+		--metadata-dir=*)
+			METADATA_DIR=${1#--metadata-dir=}
+			[ -n "$METADATA_DIR" ] || fail 1 "--metadata-dir needs a directory"
+			;;
+		--dev-dir)
+			[ $# -ge 2 ] && [ -n "$2" ] || fail 1 "--dev-dir needs a directory"
+			DEV_DIR=$2
+			shift
+			;;
+		--dev-dir=*)
+			DEV_DIR=${1#--dev-dir=}
+			[ -n "$DEV_DIR" ] || fail 1 "--dev-dir needs a directory"
+			;;
+		--log-file)
+			[ $# -ge 2 ] && [ -n "$2" ] || fail 1 "--log-file needs a path"
+			LOG_FILE_OPT=$2
+			shift
+			;;
+		--log-file=*)
+			LOG_FILE_OPT=${1#--log-file=}
+			[ -n "$LOG_FILE_OPT" ] || fail 1 "--log-file needs a path"
+			;;
+		-h | --help)
+			usage
+			exit 0
+			;;
+		--)
+			shift
+			break
+			;;
+		-*)
+			fail 1 "unknown option: $1 (see --help)"
+			;;
+		*)
+			fail 1 "unexpected argument: $1 (see --help)"
+			;;
+	esac
+	shift
+done
+[ $# -eq 0 ] || fail 1 "unexpected argument: $1 (see --help)"
+[ -n "$SYSTEM_ID" ] || fail 1 "--system-id must not be empty"
+case $SYSTEM_ID in
+	*[!A-Za-z0-9._-]*)
+		fail 1 "invalid --system-id '$SYSTEM_ID' (allowed: letters, digits, . _ -)"
+		;;
+esac
+[ -z "$DEV_DIR" ] || [ -d "$DEV_DIR" ] || fail 1 "--dev-dir is not a directory: $DEV_DIR"
+[ -z "$METADATA_DIR" ] || [ -d "$METADATA_DIR" ] || fail 1 "--metadata-dir is not a directory: $METADATA_DIR"
+[ -z "${SKYWARD_SWITCH_LOG:-}" ] || [ -n "$LOG_FILE_OPT" ] || LOG_FILE_OPT=$SKYWARD_SWITCH_LOG
+
+require_root_unless_dev_dir "use sudo skyward-to-android"
+log_init "$(log_file_default)"
+log "=== $PROG start (dry-run=$DRY_RUN no-reboot=$NO_REBOOT force=$FORCE system-id=$SYSTEM_ID)"
+
+TMPWORK=$(mktemp -d "${TMPDIR:-/tmp}/skyward-to-android.XXXXXX") ||
+	fail 1 "cannot create a temporary directory"
+
+# Resolve a partition label in the current shell and set PART_PATH, or fail
+# clearly. Never call this in a command substitution: fail must exit the
+# whole script, not a subshell.
+part_or_fail() {
+	pof_label=$1
+	pof_purpose=${2:-}
+	if pof_path=$(resolve_part "$pof_label"); then
+		PART_PATH=$pof_path
+		return 0
+	fi
+	if [ -n "$DEV_DIR" ]; then
+		fail 3 "partition $pof_label not found: expected fixture file $DEV_DIR/$pof_label${pof_purpose:+ ($pof_purpose)}"
+	fi
+	fail 3 "partition $pof_label not found under /dev/disk/by-partlabel, /dev/block/by-name or /sys/class/block${pof_purpose:+ ($pof_purpose)}"
+}
+
+# ---------------------------------------------------------------------------
+# Preflight: image set, slot, partitions, sizes, SHA-256.
+
+acquire_switch_lock
+
+if [ -n "$FROM" ] && [ "$FROM_STORE" = 1 ]; then
+	fail 1 "--from and --from-store are mutually exclusive"
+fi
+
+# 1) Explicit --from. 2) --from-store. 3) custom overlay folder.
+# 4) Skyward's saved Android boot set (auto, unless --no-store). 5) bundled set.
+if [ -n "$FROM" ]; then
+	[ -d "$FROM" ] || fail 3 "Android image directory not found: $FROM"
+elif [ "$FROM_STORE" != 1 ] && [ -d "$CUSTOM_ANDROID_DIR" ] && {
+	[ -f "$CUSTOM_ANDROID_DIR/boot.img" ] || [ -f "$CUSTOM_ANDROID_DIR/init_boot.img" ] ||
+	[ -f "$CUSTOM_ANDROID_DIR/vendor_boot.img" ] || [ -f "$CUSTOM_ANDROID_DIR/dtbo.img" ];
+}; then
+	FROM=$(android_custom_merge "$CUSTOM_ANDROID_DIR") ||
+		fail 3 "custom Android image folder $CUSTOM_ANDROID_DIR could not be merged"
+else
+	store_attempt=0
+	if [ "$FROM_STORE" = 1 ]; then
+		store_attempt=1
+	elif [ "$NO_STORE" = 0 ] && [ -z "$DEV_DIR" ] && [ -z "$METADATA_DIR" ]; then
+		store_attempt=1
+	fi
+	if [ "$store_attempt" = 1 ]; then
+		if [ "$DRY_RUN" = 1 ]; then
+			METADATA_MOUNT_OPTS=ro
+		fi
+		if metadata_root && [ -f "$(metadata_state_path)" ]; then
+			store_state=$(metadata_state_path)
+			store_userdata=$USERDATA_OPT
+			if [ -z "$store_userdata" ]; then
+				if [ -n "${SKYWARD_USERDATA:-}" ]; then
+					store_userdata=$SKYWARD_USERDATA
+				elif [ -n "$DEV_DIR" ]; then
+					store_userdata=$DEV_DIR/userdata
+				else
+					store_userdata=/dev/block/by-name/userdata
+				fi
+			fi
+			if [ ! -x "$SCRIPT_DIR/skyward-store-extract" ] && [ ! -x /usr/sbin/skyward-store-extract ]; then
+				if [ "$FROM_STORE" = 1 ]; then fail 3 "skyward-store-extract helper not found"; fi
+				warn "skyward-store-extract helper not found; using bundled Android images"
+			elif [ -n "$(toml_get_section "$store_state" saved entry)" ] && [ -n "$(toml_get_section "$store_state" store boot)" ]; then
+				if "$SCRIPT_DIR/skyward-store-extract" --state "$store_state" --userdata "$store_userdata" --out "$TMPWORK/store-android" >/dev/null 2>"$TMPWORK/store-extract.err"; then
+					FROM=$TMPWORK/store-android
+					log "using the Android boot set Skyward saved in its store"
+				elif [ "$FROM_STORE" = 1 ]; then
+					fail 3 "could not extract Skyward's saved Android boot set: $(cat "$TMPWORK/store-extract.err" 2>/dev/null)"
+				else
+					warn "Skyward store fetch failed; using bundled Android images: $(cat "$TMPWORK/store-extract.err" 2>/dev/null)"
+				fi
+			elif [ "$FROM_STORE" = 1 ]; then
+				fail 3 "Skyward state $store_state has no saved Android boot set"
+			fi
+		elif [ "$FROM_STORE" = 1 ]; then
+			fail 3 "cannot read Skyward state for --from-store${METADATA_ERROR:+: $METADATA_ERROR}"
+		fi
+	fi
+	if [ -z "$FROM" ]; then
+		FROM=$(android_image_dir_default) ||
+			fail 3 "no Android image directory found (checked custom, Skyward store, $ANDROID_IMAGE_DIR_INSTALLED and $SCRIPT_DIR/$ANDROID_IMAGE_DIR_LOCAL); pass --from DIR"
+		log "using Android image directory: $FROM"
+	fi
+fi
+FROM=$(CDPATH= cd -- "$FROM" && pwd) || fail 3 "cannot enter Android image directory: $FROM"
+log "Android image directory: $FROM"
+
+FROM_MODE=$(stat -c %a "$FROM" 2>/dev/null || true)
+case $FROM_MODE in
+	*[2367]) warn "image directory $FROM is world-writable (mode $FROM_MODE); only restore from a trusted, root-owned backup set" ;;
+esac
+
+for name in $BOOT_LABELS_ANDROID; do
+	[ -f "$FROM/$name.img" ] || fail 3 "missing required Android image: $FROM/$name.img"
+	[ -r "$FROM/$name.img" ] || fail 3 "cannot read Android image: $FROM/$name.img"
+done
+PARTS=$BOOT_LABELS_ANDROID
+if [ -e "$FROM/dtbo.img" ]; then
+	[ -f "$FROM/dtbo.img" ] && [ -r "$FROM/dtbo.img" ] ||
+		fail 3 "dtbo.img exists but is not a readable regular file: $FROM/dtbo.img"
+	PARTS="$PARTS dtbo"
+else
+	log "dtbo.img is not in $FROM (optional); dtbo partition will be left untouched"
+fi
+
+# The bootloader must agree with itself about the active slot.
+resolve_slot
+
+# Stale BCB check / --clear-bcb target (read-only until after the writes).
+if [ "$CLEAR_BCB" = 1 ]; then
+	part_or_fail misc "needed by --clear-bcb"
+	BCB_MISC=$PART_PATH
+	BCB_SIZE_NOW=$(file_size "$BCB_MISC" 2>/dev/null || true)
+	[ -n "$BCB_SIZE_NOW" ] && [ "$BCB_SIZE_NOW" -ge "$BCB_SIZE" ] ||
+		fail 3 "misc partition $BCB_MISC is smaller than the $BCB_SIZE-byte bootloader control block"
+else
+	if BCB_MISC=$(resolve_part misc 2>/dev/null); then
+		if bcb_peek_into "$BCB_MISC" "$TMPWORK/misc.peek"; then
+			BCB_CMD=$(bcb_field_display "$TMPWORK/misc.peek" "$BCB_COMMAND_OFFSET" "$BCB_COMMAND_LEN")
+			if [ -n "$BCB_CMD" ]; then
+				BCB_MSG=$(bcb_field_display "$TMPWORK/misc.peek" "$BCB_RECOVERY_OFFSET" "$BCB_RECOVERY_LEN")
+				BCB_MSG=$(printf '%s' "$BCB_MSG" | tr '\n' '|')
+				warn "misc holds a pending bootloader command '$BCB_CMD'${BCB_MSG:+ (recovery message: $BCB_MSG)}; rebooting may enter recovery instead of Android. Use --clear-bcb to clear it."
+			fi
+		fi
+	fi
+fi
+
+[ -f "$FROM/SHA256SUMS" ] ||
+	warn "no SHA256SUMS in $FROM; image hashes cannot be checked against a manifest"
+
+for name in $PARTS; do
+	img=$FROM/$name.img
+	label="${name}${SLOT}"
+	part_or_fail "$label" "active slot $SLOT"
+	target=$PART_PATH
+
+	if [ -f "$FROM/SHA256SUMS" ]; then
+		sums_check "$FROM" "$name.img" ||
+			fail 3 "${SUMS_ERROR:-SHA256SUMS check failed for $name.img}"
+		expected=$SUMS_DIGEST
+	else
+		expected=$(sha_of_file "$img") || fail 3 "cannot hash image $img"
+		[ -n "$expected" ] || fail 3 "cannot hash image $img"
+	fi
+
+	src_size=$(file_size "$img") || fail 3 "cannot size image $img"
+	part_size=$(file_size "$target") || fail 3 "cannot size partition $label ($target)"
+	case $src_size in '' | *[!0-9]*) fail 3 "cannot size image $img" ;; esac
+	case $part_size in '' | *[!0-9]*) fail 3 "cannot size partition $label ($target)" ;; esac
+	[ "$src_size" -gt 0 ] || fail 3 "image $img is empty"
+
+	padded=0
+	if [ "$src_size" -gt "$part_size" ]; then
+		fail 3 "$name.img is $src_size bytes, larger than partition $label ($part_size bytes); refusing even with --force"
+	fi
+	if [ "$src_size" -lt "$part_size" ]; then
+		if [ "$FORCE" != 1 ]; then
+			if [ "$FORCE" = 0 ]; then
+				fail 3 "size mismatch: $name.img is $src_size bytes but partition $label is $part_size bytes; exact partition size is required because --no-force is active (omit --no-force or use --force to zero-pad the image to the whole partition)"
+			fi
+			fail 3 "size mismatch: $name.img is $src_size bytes but partition $label is $part_size bytes; exact partition size is required (use --force to zero-pad the image to the whole partition)"
+		fi
+		padded=1
+		expected=$(sha_of_padded "$img" "$part_size") ||
+			fail 3 "cannot compute the padded digest for $img"
+		[ -n "$expected" ] || fail 3 "cannot compute the padded digest for $img"
+		[ "${#expected}" = 64 ] || fail 3 "cannot compute the padded digest for $img"
+	fi
+
+	current=$(sha_of_part "$target") || fail 3 "cannot read/hash partition $label ($target)"
+	[ -n "$current" ] || fail 3 "cannot read/hash partition $label ($target)"
+
+	if [ "$current" = "$expected" ]; then
+		action=skip
+	else
+		action=write
+	fi
+	printf '%s\n' "$expected" > "$TMPWORK/expected.$name" || fail 1 "cannot record plan"
+	printf '%s\n' "$action" > "$TMPWORK/action.$name" || fail 1 "cannot record plan"
+	printf '%s\n' "$padded" > "$TMPWORK/padded.$name" || fail 1 "cannot record plan"
+
+	if [ "$action" = skip ]; then
+		log "plan: $label already matches $name.img (sha256 $expected)$([ "$padded" = 1 ] && printf ' (zero-padded to the partition)')"
+	else
+		log "plan: $label <- $name.img ($src_size bytes; sha256 $expected)$([ "$padded" = 1 ] && printf ' [zero-padded to %s bytes]' "$part_size")"
+	fi
+done
+
+# State patch plan (read-only in dry-run; --no-state skips it entirely).
+STATE_STATUS=none
+STATE_PATH=
+if [ "$NO_STATE" = 1 ]; then
+	log "plan: Skyward state patch skipped (--no-state)"
+elif [ "$DRY_RUN" = 1 ] && [ -z "$METADATA_DIR" ] && [ -z "$DEV_DIR" ]; then
+	METADATA_NO_MOUNT=1 metadata_root || true
+	if [ -n "$METADATA_ROOT" ]; then
+		STATE_PATH=$(metadata_state_path)
+	else
+		log "plan: /metadata is not mounted; dry-run cannot inspect Skyward state (would mount it read-write and patch it if it belongs to system '$SYSTEM_ID')"
+	fi
+else
+	if metadata_root; then
+		STATE_PATH=$(metadata_state_path)
+	else
+		warn "could not locate or mount the metadata partition (f2fs); Skyward state will not be patched (images are still restored)${METADATA_ERROR:+: $METADATA_ERROR}"
+		STATE_STATUS=no-metadata
+	fi
+fi
+
+if [ -n "$STATE_PATH" ]; then
+	if [ ! -f "$STATE_PATH" ]; then
+		log "plan: no Skyward state at $STATE_PATH; nothing to patch"
+		STATE_STATUS=no-state-file
+	else
+		STATE_SYSTEM_ID=$(toml_get_section "$STATE_PATH" system id)
+		STATE_OCCUPIED=$(toml_get_top "$STATE_PATH" occupied)
+		STATE_WRITTEN=$(toml_has_section "$STATE_PATH" written && printf yes || printf no)
+		STATE_SWITCHING=$(toml_has_section "$STATE_PATH" switching && printf yes || printf no)
+		if [ -z "$STATE_SYSTEM_ID" ]; then
+			warn "Skyward state $STATE_PATH has no [system].id; not patching it"
+			STATE_STATUS=no-id
+		elif [ "$STATE_SYSTEM_ID" != "$SYSTEM_ID" ]; then
+			warn "Skyward state belongs to system '$STATE_SYSTEM_ID', not '$SYSTEM_ID'; not patching it (use --system-id $STATE_SYSTEM_ID to override)"
+			STATE_STATUS=other-id
+		elif [ -z "$STATE_OCCUPIED" ] && [ "$STATE_WRITTEN" = no ] && [ "$STATE_SWITCHING" = no ]; then
+			log "plan: Skyward state (system '$SYSTEM_ID') is already clear; nothing to patch"
+			STATE_STATUS=already-clear
+		else
+			STATE_STATUS=patch
+			if [ -n "$STATE_OCCUPIED" ] && [ "$STATE_OCCUPIED" != "$SLOT" ]; then
+				warn "Skyward state says the other system occupies slot $STATE_OCCUPIED, but the active slot is $SLOT; clearing it anyway"
+			fi
+			log "plan: clear Skyward state in $STATE_PATH (system '$SYSTEM_ID'; occupied=${STATE_OCCUPIED:-none}, written=$STATE_WRITTEN, switching=$STATE_SWITCHING); keep [system], [saved], [store]"
+		fi
+		# Advisory: the saved Android boot set should be the set being restored.
+		for saved_name in boot init_boot; do
+			saved_sum=$(toml_get_section "$STATE_PATH" saved "$saved_name")
+			if [ -n "$saved_sum" ] && [ -f "$TMPWORK/expected.$saved_name" ]; then
+				want_sum=$(cat "$TMPWORK/expected.$saved_name" 2>/dev/null)
+				if [ -n "$want_sum" ] && [ "$saved_sum" != "$want_sum" ]; then
+					warn "Skyward's saved Android $saved_name hash ($saved_sum) differs from the backup image being restored ($want_sum); Skyward's next switch to Android may write the saved set instead of this backup"
+				fi
+			fi
+		done
+	fi
+fi
+
+if [ "$DRY_RUN" = 1 ]; then
+	if [ "$CLEAR_BCB" = 1 ]; then
+		log "plan: would clear the bootloader control block in $BCB_MISC (first $BCB_SIZE bytes)"
+	elif [ -n "$BCB_MISC" ] && [ -f "$TMPWORK/misc.peek" ]; then
+		peek_cmd=$(bcb_field_display "$TMPWORK/misc.peek" "$BCB_COMMAND_OFFSET" "$BCB_COMMAND_LEN")
+		[ -z "$peek_cmd" ] && log "plan: misc bootloader control block is empty"
+	fi
+	log "dry-run: no partitions, BCB, or Skyward state were written; no reboot"
+	log "=== $PROG done (dry-run)"
+	exit 0
+fi
+
+# ---------------------------------------------------------------------------
+# Write the images whole-partition, then read every partition back.
+
+log "writing Android boot set to slot $SLOT"
+for name in $PARTS; do
+	action=$(cat "$TMPWORK/action.$name" 2>/dev/null)
+	padded=$(cat "$TMPWORK/padded.$name" 2>/dev/null)
+	img=$FROM/$name.img
+	label="${name}${SLOT}"
+	part_or_fail "$label" "active slot $SLOT"
+	target=$PART_PATH
+	expected=$(cat "$TMPWORK/expected.$name" 2>/dev/null)
+	if [ "$action" = skip ]; then
+		log "$label: already matches $name.img (sha256 $expected); skipping write"
+		continue
+	fi
+
+	src_size=$(file_size "$img") || fail 4 "cannot size image $img"
+	part_size=$(file_size "$target") || fail 4 "cannot size partition $label after preflight"
+	pad=$((part_size - src_size))
+	[ "$pad" -ge 0 ] || fail 4 "partition $label shrank since preflight; do not reboot"
+
+	if [ "$pad" -gt 0 ]; then
+		log "writing $label from $name.img ($src_size bytes) and zero-padding $pad bytes to $part_size bytes (--force)"
+	else
+		log "writing $label from $name.img ($src_size bytes)"
+	fi
+
+	# Write the content at offset 0, whole-partition when the sizes match.
+	if ! dd if="$img" of="$target" bs=1048576 conv=notrunc,fsync 2>"$TMPWORK/dd.err"; then
+		fail 4 "writing $label from $name.img failed: $(cat "$TMPWORK/dd.err" 2>/dev/null)"
+	fi
+	# Shorter image with --force: zero everything after the image, up to the
+	# partition's end, without spilling past it (oflag=seek_bytes offsets in
+	# bytes and the stream length is exactly the padding).
+	if [ "$pad" -gt 0 ]; then
+		if ! head -c "$pad" /dev/zero 2>/dev/null |
+			dd of="$target" bs=1048576 seek="$src_size" oflag=seek_bytes \
+				conv=notrunc,fsync 2>"$TMPWORK/dd.err"; then
+			fail 4 "zero-padding $label after $name.img failed: $(cat "$TMPWORK/dd.err" 2>/dev/null)"
+		fi
+	fi
+	sync 2>/dev/null || true
+done
+
+log "verifying read-back of slot $SLOT"
+for name in $PARTS; do
+	label="${name}${SLOT}"
+	part_or_fail "$label" "active slot $SLOT"
+	target=$PART_PATH
+	expected=$(cat "$TMPWORK/expected.$name" 2>/dev/null)
+	padded=$(cat "$TMPWORK/padded.$name" 2>/dev/null)
+	got=$(sha_of_part "$target") || fail 4 "cannot read back $label ($target)"
+	if [ "$got" != "$expected" ]; then
+		fail 4 "read-back verification failed for $label: expected sha256 $expected ($name.img), partition reads back $got. Do not reboot: retry the restore, or recover with fastboot from a host."
+	fi
+	log "verified $label read-back: sha256 $got matches $name.img$([ "$padded" = 1 ] && printf ' (zero-padded)')"
+done
+sync 2>/dev/null || true
+
+# ---------------------------------------------------------------------------
+# Patch Skyward's state after the slot is known good.
+
+state_warned=0
+if [ "$STATE_STATUS" = no-metadata ]; then
+	state_warned=1
+elif [ "$STATE_STATUS" = patch ]; then
+	metadata_ensure_rw
+	new_state=$TMPWORK/systems.toml.new
+	if ! result=$(toml_clear_switch_state "$STATE_PATH" "$new_state"); then
+		warn "could not edit Skyward state $STATE_PATH; original left untouched"
+		state_warned=1
+	elif [ "$result" = unchanged ]; then
+		log "Skyward state $STATE_PATH was already clear; no change"
+	else
+		# Sanity-check the edited document before it replaces the original.
+		check_state_ok=1
+		[ -s "$new_state" ] || check_state_ok=0
+		[ "$(toml_get_section "$new_state" system id)" = "$SYSTEM_ID" ] || check_state_ok=0
+		[ -z "$(toml_get_top "$new_state" occupied)" ] || check_state_ok=0
+		toml_has_section "$new_state" written && check_state_ok=0
+		toml_has_section "$new_state" switching && check_state_ok=0
+		for kept in store saved system; do
+			if toml_has_section "$STATE_PATH" "$kept"; then
+				toml_has_section "$new_state" "$kept" || check_state_ok=0
+			fi
+		done
+		if [ "$check_state_ok" != 1 ]; then
+			warn "edited Skyward state failed sanity checks; original left untouched"
+			state_warned=1
+		else
+			tmp_state="$STATE_PATH.new.$$"
+			install_ok=1
+			if ! ( umask 077; cat "$new_state" > "$tmp_state" ) 2>/dev/null; then
+				install_ok=0
+			else
+				chown --reference="$STATE_PATH" "$tmp_state" 2>/dev/null || true
+				chmod --reference="$STATE_PATH" "$tmp_state" 2>/dev/null || chmod 600 "$tmp_state" 2>/dev/null || true
+				sync 2>/dev/null || true
+				if ! mv -f "$tmp_state" "$STATE_PATH" 2>/dev/null; then
+					rm -f "$tmp_state" 2>/dev/null || true
+					install_ok=0
+				fi
+			fi
+			if [ "$install_ok" != 1 ]; then
+				warn "could not replace Skyward state $STATE_PATH; original left untouched"
+				state_warned=1
+			else
+				sync 2>/dev/null || true
+				# Re-read what landed: occupied/written/switching gone, id kept.
+				if [ -z "$(toml_get_top "$STATE_PATH" occupied)" ] &&
+					! toml_has_section "$STATE_PATH" written &&
+					! toml_has_section "$STATE_PATH" switching &&
+					[ "$(toml_get_section "$STATE_PATH" system id)" = "$SYSTEM_ID" ]; then
+					log "cleared Skyward state in $STATE_PATH (occupied/written/switching removed; [system] '$SYSTEM_ID', [saved] and [store] preserved)"
+				else
+					warn "Skyward state $STATE_PATH was replaced but does not read back as expected; inspect it with skyward-status"
+					state_warned=1
+				fi
+			fi
+		fi
+	fi
+elif [ "$STATE_STATUS" = other-id ] || [ "$STATE_STATUS" = no-id ] || [ "$STATE_STATUS" = no-state-file ]; then
+	state_warned=1
+fi
+
+if [ "$CLEAR_BCB" = 1 ]; then
+	log "clearing bootloader control block in $BCB_MISC (first $BCB_SIZE bytes)"
+	if ! dd if=/dev/zero of="$BCB_MISC" bs="$BCB_SIZE" count=1 conv=notrunc,fsync 2>"$TMPWORK/dd.err"; then
+		fail 4 "images are restored and verified, but clearing the bootloader control block in $BCB_MISC failed: $(cat "$TMPWORK/dd.err" 2>/dev/null). Not rebooting."
+	fi
+	sync 2>/dev/null || true
+	left=$(dd if="$BCB_MISC" bs="$BCB_SIZE" count=1 2>/dev/null | tr -d '\000' | wc -c | tr -d '[:space:]')
+	if [ "$left" != 0 ]; then
+		fail 4 "images are restored and verified, but the bootloader control block in $BCB_MISC did not read back zero ($left non-NUL bytes). Not rebooting."
+	fi
+	log "bootloader control block in $BCB_MISC cleared and verified"
+fi
+
+log "Android restore complete for slot $SLOT: boot, init_boot, vendor_boot$([ -f "$FROM/dtbo.img" ] && printf ', dtbo') read back and verified"
+if [ "$state_warned" = 1 ]; then
+	log "note: Skyward state was not updated; the recovery UI may still show the other system occupying slot $SLOT until Skyward reconciles it"
+fi
+
+if [ "$NO_REBOOT" = 1 ]; then
+	log "not rebooting (--no-reboot); the active slot $SLOT now holds the Android boot set"
+	log "=== $PROG done (no-reboot)"
+	exit 0
+fi
+
+reboot_now "into Android from slot $SLOT" ||
+	fail 5 "images are restored and verified, but the reboot command failed; reboot manually into Android"
+log "=== $PROG done"
+exit 0

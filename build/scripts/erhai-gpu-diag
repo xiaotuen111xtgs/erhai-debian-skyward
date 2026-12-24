@@ -1,0 +1,122 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# erhai-gpu-diag -- collect GPU / DRM / firmware / Mesa diagnostics on the
+# OnePlus Pad 2 Pro (erhai) running Debian. Run as root:
+#
+#     sudo erhai-gpu-diag [OUTPUT]
+#
+# Writes one text file (default /home/erhai/erhai-gpu-diag.txt or /tmp/...)
+# with kernel logs, sysfs/DRM state, loaded modules, firmware/DTB presence,
+# Mesa/VA-API probes and user-session logs. Send the file for analysis.
+
+set -u
+PROG=erhai-gpu-diag
+if [ "$(id -u)" != 0 ]; then
+	printf '%s: must run as root: sudo %s\n' "$PROG" "$PROG" >&2
+	exit 1
+fi
+OUT=${1:-}
+if [ -z "$OUT" ]; then
+	if [ -d /home/erhai ] && [ -w /home/erhai ]; then
+		OUT=/home/erhai/erhai-gpu-diag.txt
+	else
+		OUT=/tmp/erhai-gpu-diag-$(date +%Y%m%d-%H%M%S).txt
+	fi
+fi
+: > "$OUT" || { echo "$PROG: cannot write $OUT" >&2; exit 1; }
+exec 3>>"$OUT"
+
+sec() { printf '\n===== %s =====\n' "$*" >&3; }
+run() { printf '\n$ %s\n' "$*" >&3; "$@" >>"$OUT" 2>&1; }
+runsh() { printf '\n$ %s\n' "$*" >&3; sh -c "$*" >>"$OUT" 2>&1; }
+show() { printf '\n$ cat %s\n' "$1" >&3; cat "$1" >>"$OUT" 2>&1 || true; }
+# Print a command only when it exists (avoids noisy "not found").
+maybe() {
+	command -v "$1" >/dev/null 2>&1 || { printf '\n$ %s (not installed)\n' "$*" >&3; return 0; }
+	run "$@"
+}
+
+sec "identity"
+printf 'date: %s\n' "$(date -Is)" >&3
+run uname -a
+show /etc/os-release
+show /proc/cmdline
+show /proc/device-tree/model
+show /proc/device-tree/compatible
+printf 'slot: %s\n' "$(cat /proc/cmdline 2>/dev/null | sed -n 's/.*androidboot.slot_suffix=\([^ ]*\).*/\1/p')" >&3
+
+sec "GPU/DRM device nodes"
+run ls -l /dev/dri
+run ls -l /sys/class/drm
+runsh 'for d in /sys/class/drm/card* /sys/class/drm/renderD*; do [ -e "$d" ] || continue; echo "--- $d ---"; cat "$d/dev" "$d/uevent" 2>/dev/null; readlink -f "$d/device/driver" 2>/dev/null; done'
+runsh 'for d in /sys/bus/platform/devices/*gpu* /sys/bus/platform/devices/*gmu* /sys/bus/platform/devices/*gpucc* /sys/bus/platform/devices/*dispcc* /sys/bus/platform/devices/*mdss*; do [ -e "$d" ] || continue; echo "--- $d ---"; readlink -f "$d/driver" 2>/dev/null; cat "$d/uevent" 2>/dev/null; done'
+run ls -l /sys/bus/platform/drivers/msm
+runsh 'for d in /sys/bus/platform/drivers/msm/*; do [ -e "$d" ] || continue; echo "$d -> $(readlink -f "$d")"; done'
+run ls -l /sys/module/msm 2>/dev/null
+
+sec "modules"
+run cat /etc/modules-load.d/erhai-gpu.conf
+run sh -c "grep -RniE 'blacklist.*(msm|adreno|gpucc|dispcc)|install (msm|gpucc|dispcc)' /etc/modprobe.d /usr/lib/modprobe.d 2>/dev/null || true"
+run lsmod
+runsh "lsmod | grep -E 'gpucc|dispcc|msm|adreno|drm|qcom' || true"
+maybe modinfo gpucc-eliza
+maybe modinfo dispcc-eliza
+runsh "journalctl -b -u systemd-modules-load.service --no-pager 2>/dev/null | tail -80 || true"
+
+sec "kernel config (if available)"
+if [ -r /proc/config.gz ]; then
+	runsh "zcat /proc/config.gz | grep -E 'CONFIG_DRM_MSM|CONFIG_QCOM_LLCC|CONFIG_QCOM_GDSC|CONFIG_CLK_ELIZA|CONFIG_INTERCONNECT_QCOM|CONFIG_FW_LOADER|CONFIG_ARM_SMMU|CONFIG_QCOM_IOMMU|CONFIG_DRM_FBDEV' || true"
+else
+	printf 'no /proc/config.gz\n' >&3
+fi
+
+sec "kernel logs (filtered)"
+runsh "dmesg 2>/dev/null | grep -iE 'msm|adreno|a8xx|a6xx|gen80000|gmu|zap|gpu|drm|mdss|disp|gpucc|dispcc|firmware|iommu|smmu|llcc|interconnect|clk' | tail -300 || true"
+runsh "journalctl -b -k --no-pager 2>/dev/null | grep -iE 'msm|adreno|a8xx|a6xx|gen80000|gmu|zap|gpu|drm|mdss|disp|gpucc|dispcc|firmware|iommu|smmu|llcc|interconnect|clk' | tail -300 || true"
+
+sec "full kernel log"
+runsh "dmesg 2>/dev/null || true"
+
+sec "deferred devices / debugfs"
+run sh -c 'mountpoint -q /sys/kernel/debug || mount -t debugfs none /sys/kernel/debug 2>/dev/null || true'
+show /sys/kernel/debug/devices_deferred
+runsh 'for f in /sys/kernel/debug/dri/*/name /sys/kernel/debug/dri/*/clients; do [ -r "$f" ] || continue; echo "--- $f ---"; cat "$f"; done'
+runsh 'for f in /sys/kernel/debug/clk/clk_summary /sys/kernel/debug/pm_genpd/pm_genpd_summary; do [ -r "$f" ] || continue; echo "--- $f (gpu/disp lines) ---"; grep -iE "gpu|gmu|disp|mdss|dsi|edp|gx|cx|mxc|mmcx" "$f" | head -120; done'
+
+sec "firmware and DTB"
+runsh 'for f in /lib/firmware/qcom/gen80000_sqe.fw /lib/firmware/qcom/gen80000_aqe.fw /lib/firmware/qcom/gen80000_gmu.bin /lib/firmware/qcom/sm8750/gen80000_zap.mbn /lib/firmware/qcom/sm8750/erhai/gen80000_zap.mbn; do ls -l "$f" 2>&1; done'
+runsh 'sha256sum /lib/firmware/qcom/gen80000_* /lib/firmware/qcom/sm8750*/gen80000_zap.mbn 2>/dev/null || true'
+runsh 'ls -l /lib/firmware/qcom/a740_sqe.fw 2>/dev/null || true'
+run ls /proc/device-tree
+
+sec "drivers / systemd"
+maybe systemctl status --no-pager gdm3
+maybe systemctl --failed --no-pager
+runsh "journalctl -b -u gdm3 --no-pager 2>/dev/null | tail -120 || true"
+runsh "journalctl -b -u systemd-udevd --no-pager 2>/dev/null | tail -120 || true"
+runsh "journalctl -b --no-pager 2>/dev/null | grep -iE 'gnome-shell|gdm|wayland|egl|glx|vulkan|llvmpipe|swrast|msm|adreno|gpu|drm|firmware' | tail -250 || true"
+runsh "journalctl -b _UID=1000 --no-pager 2>/dev/null | tail -250 || true"
+
+sec "Mesa / VA-API / Vulkan"
+runsh 'for f in /usr/lib/aarch64-linux-gnu/dri/msm_dri.so /usr/lib/aarch64-linux-gnu/dri/kgsl_dri.so /usr/lib/aarch64-linux-gnu/dri/libdril_dri.so /usr/lib/aarch64-linux-gnu/libvulkan_freedreno.so /usr/share/vulkan/icd.d/freedreno_icd.json; do ls -l "$f" 2>&1; done'
+if [ -e /dev/dri/renderD128 ]; then
+	runsh 'LIBVA_MESSAGING_LEVEL=2 vainfo --display drm --device /dev/dri/renderD128 2>&1 || true'
+else
+	printf '\nno /dev/dri/renderD128; vainfo skipped\n' >&3
+fi
+maybe gst-inspect-1.0 vah264dec
+maybe gst-inspect-1.0 vah265dec
+maybe gst-inspect-1.0 libcamerasrc
+runsh 'if [ -d /run/user/1000 ]; then runuser -u erhai -- env XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-0 DISPLAY=:0 sh -c "glxinfo -B 2>&1; echo ---; eglinfo 2>&1 | head -80; echo ---; vulkaninfo --summary 2>&1 | head -80" 2>&1 | head -200; else echo "no /run/user/1000 (no user session)"; fi'
+
+sec "environment / packages"
+runsh 'env | grep -iE "MESA|LIBGL|GST|VAAPI|VULKAN|XDG|WAYLAND|DISPLAY" || true'
+runsh 'dpkg -l 2>/dev/null | grep -E "mesa|firmware|libdrm|libva|vulkan|gnome-shell|gdm3|linux-image|libcamera" || true'
+runsh 'find /sys/kernel/debug -maxdepth 2 -iname "*gpu*" -o -iname "*adreno*" 2>/dev/null | head -40'
+
+exec 3>&-
+chmod 0644 "$OUT" 2>/dev/null || true
+printf '%s: wrote %s (%s bytes)\n' "$PROG" "$OUT" "$(wc -c < "$OUT" | tr -d ' ')"
+printf 'Send this file for analysis. For user-session GL/EGL info, also run as erhai in a desktop terminal:\n'
+printf '  glxinfo -B > ~/gpu-glx.txt 2>&1; eglinfo > ~/gpu-egl.txt 2>&1; journalctl --user -b > ~/gpu-user-journal.txt 2>&1\n'

@@ -1,0 +1,49 @@
+{
+  "source": {
+    "url": "https://github.com/linux-msm/audioreach-topology/archive/993a17dcb672357998a463a73f120064d6c74f4f.tar.gz",
+    "commit": "993a17dcb672357998a463a73f120064d6c74f4f",
+    "sha256": "58e0fa0ab9702c5237b4bea1f0486bcc8af7470fafd2d4ad8d508754fd269b17",
+    "archive": "audioreach-topology-993a17dc.tar.gz",
+    "directory": "audioreach-topology-993a17dcb672357998a463a73f120064d6c74f4f",
+    "license": "BSD-3-Clause",
+    "template": "SM8550-HDK.m4",
+    "model": "OnePlus-Pad-2-Pro",
+    "driver": "sm8750",
+    "kernel_dai_widgets": [
+      "TX_CODEC_DMA_TX_3 Capture",
+      "Secondary TDM0 Playback",
+      "DISPLAY_PORT_RX_0 Playback"
+    ],
+    "bundled_archive": "packaging/audio/audioreach-topology-993a17dc.tar.gz"
+  },
+  "tools": {
+    "m4": {
+      "sha256": "426fbab900b6c676038cf71da51c3ae45a6d546c9580fff9372bc5b1bb81d576",
+      "version": [
+        "m4 (GNU M4) 1.4.19",
+        "Copyright (C) 2021 Free Software Foundation, Inc.",
+        "License GPLv3+: GNU GPL version 3 or later <https://gnu.org/licenses/gpl.html>.",
+        "This is free software: you are free to change and redistribute it.",
+        "There is NO WARRANTY, to the extent permitted by law.",
+        "",
+        "Written by Ren\u00e9 Seindal."
+      ]
+    },
+    "alsatplg": {
+      "sha256": "a08c291300a141ec5613be8ca3dd06e5e4768ba6fbf29aec5d95f7823f445070",
+      "version": [
+        "alsatplg version 1.2.9",
+        "libasound version 1.2.11",
+        "libatopology version 1.2.11"
+      ]
+    }
+  },
+  "builder_sha256": "8c8959c6931476d7d0e9ed42b097093b60c3a9f09143af0dd2caee3447c207c6",
+  "recipe_sha256": "13b6788c915eb77649d4ca0505f79a03b91231a99060274c607971cdf8baf8f0",
+  "recipe_sources": {
+    "OnePlus-Pad-2-Pro.m4": "13b6788c915eb77649d4ca0505f79a03b91231a99060274c607971cdf8baf8f0",
+    "audioreach/module_mfc_cfg.m4": "567a98d73ba82291f73ce5071d20f8002019d363debfab3ccef982132ebac2c9",
+    "audioreach/module_tdm.m4": "29473408ea00988c17b677ac22b82b9df97619fcdcd4492e1d605fbf18d0f228"
+  },
+  "topology_sha256": "4aaf8c21fb29566e302d25c366c188e06f73b735786ad683a64adc00a9a95bfb"
+}

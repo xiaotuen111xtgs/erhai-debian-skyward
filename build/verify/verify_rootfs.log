@@ -1,0 +1,70 @@
+ok   os-release is Debian 13 trixie: ['PRETTY_NAME="Debian GNU/Linux 13 (trixie)"', 'VERSION_CODENAME=trixie']
+ok   hostname erhai-debian
+ok   machine-id empty and writable (systemd generates)
+ok   dbus machine-id symlink
+ok   fstab has no active root entry
+ok   fstab has /proc /sys /dev/pts /run
+ok   package inventory present: 1218 packages
+ok   no Debian kernel package
+ok   no snapd/Ubuntu packages
+ok   power-profiles-daemon absent; tuned-ppd present
+ok   upower installed: 1.90.9-1
+ok   package mesa-vulkan-drivers == 26.1.6-1~bpo13+1: 26.1.6-1~bpo13+1
+ok   package libgl1-mesa-dri == 26.1.6-1~bpo13+1: 26.1.6-1~bpo13+1
+ok   package pipewire == 1.6.9-2~bpo13+1: 1.6.9-2~bpo13+1
+ok   package wireplumber == 0.5.12-1~bpo13+1: 0.5.12-1~bpo13+1
+ok   package libcamera0.7 == 0.7.1-1~bpo13+1: 0.7.1-1~bpo13+1
+ok   package libcamera0.8 == 0.8.0-4~bpo13+1: 0.8.0-4~bpo13+1
+ok   package libcamera-ipa == 0.8.0-4~bpo13+1: 0.8.0-4~bpo13+1
+ok   package gnome-shell: 48.7-0+deb13u2
+ok   package gdm3: 48.0-2
+ok   package firefox-esr: 153.5.1esr-1~deb13u1
+ok   package tuned: 2.25.1-1
+ok   package tuned-ppd: 2.25.1-1
+ok   package iio-sensor-proxy: 3.7-3
+ok   package systemd-zram-generator: 1.2.1-2
+ok   user erhai uid/gid 1000
+ok   /home/erhai owned 1000:1000
+ok   erhai in required groups: ['adm', 'dialout', 'sudo', 'audio', 'video', 'plugdev', 'systemd-journal', 'input', 'render', 'netdev', 'bluetooth']
+ok   erhai and root passwords set
+ok   root and erhai password both match "erhai": {'root': True, 'erhai': True}
+ok   setuid/setgid modes match Debian packages (sudo/su/passwd/pkexec/dbus/pppd/...)
+ok   GPU clock preload config present
+ok   rescue text console getty@tty2 enabled
+ok   sudoers grants %sudo (no NOPASSWD needed)
+ok   cover/sensors/torch/audio/device support overlay present
+ok   GNOME 48 extension metadata
+ok   exact kernel module tree with 1560 .ko: 1560
+ok   dm-mod.ko present in rootfs modules
+ok   modules.dep and modules.alias present
+ok   module vermagic matches kernel release
+ok   full firmware tree: 7167
+ok   Debian regulatory.db preserved (not overwritten by Ubuntu)
+ok   no Debian kernel in /boot
+ok   switch scripts installed
+ok   Android backup set installed
+ok   custom Android folder present
+ok   skyward-to-android supports custom folder and store fetch
+ok   GPU diagnostic collector installed
+ok   Mesa A830 chip-ID patch tool installed
+ok   Bluetooth diagnostic collector installed
+ok   erhai-bt-address has Python 3.13 mgmt bind fallback
+ok   hardware compatibility collector installed
+ok   sensor import robust (--force/persist log/symlink-safe/unit ordering)
+ok   hardware compatibility analyzer installed
+ok   Mesa A830 wildcard pre-applied in libgallium + libvulkan_freedreno
+ok   compatibility matrix installed (40 features): 40
+ok   first-boot helpers installed
+ok   Switch to Android desktop entry
+ok   enabled GDM/NetworkManager/Bluetooth/SSH/tuned/tuned-ppd/upower
+ok   serial gettys enabled
+ok   rootfs.img size 8,000,000,000: 8000000000
+ok   rootfs.img ext4 with correct label/UUID
+ok   rootfs.img block count matches 8,000,000,000 bytes
+ok   e2fsck -fn clean: erhai-debian: 101832/488640 files (0.2% non-contiguous), 1143248/1953125 blocks
+ok   image contains /usr/lib/os-release
+ok   image contains /etc/hostname
+ok   image contains /usr/sbin/skyward-to-android
+ok   image contains /usr/share/erhai-dualboot/android/SHA256SUMS
+
+68/68 checks passed, 0 failed

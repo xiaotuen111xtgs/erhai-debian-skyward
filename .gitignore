@@ -1,0 +1,20 @@
+# Large release artifacts and build caches are published as GitHub release
+# assets, not committed (see release/ASSETS.md and release-notes/).
+/release/*.zip
+/release/*.part-*
+/release/debian13-erhai-rootfs.img
+/release/skyward_erhai_los24_vendor.img
+/build/rootfs.img
+/build/debian-rootfs/
+/build/ubuntu-rootfs/
+/build/ubuntu-rootfs.squashfs
+/build/los-images/
+/build/pack/*.zip
+/build/skyward-ours/target/
+/build/linux-sm8750/.git/
+/build/scripts/los-images/
+**/android-backup/*.img
+**/__pycache__/
+*.pyc
+.venv/
+node_modules/

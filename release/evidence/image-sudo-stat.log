@@ -1,0 +1,15 @@
+debugfs 1.47.2 (1-Jan-2025)
+Inode: 2278   Type: regular    Mode:  04755   Flags: 0x80000
+Generation: 0    Version: 0x00000000:00000000
+User:     0   Group:     0   Project:     0   Size: 335168
+File ACL: 0
+Links: 1   Blockcount: 600
+Fragment:  Address: 0    Number: 0    Size: 0
+ ctime: 0x6b2d03b0:00000000 -- Thu Dec 24 19:36:16 2026
+ atime: 0x6b2cfd64:00000000 -- Thu Dec 24 19:09:24 2026
+ mtime: 0x6abbc4f5:00000000 -- Tue Sep 29 22:02:29 2026
+crtime: 0x6b2d03b1:00000000 -- Thu Dec 24 19:36:17 2026
+Size of extra inode fields: 32
+Inode checksum: 0xaf73f76b
+EXTENTS:
+(0-70):39089-39159, (78-81):39160-39163

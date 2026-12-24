@@ -1,0 +1,18 @@
+# Import the per-unit sensor registry from Android persist before the ADSP
+# sensor domain first attaches. The import is skipped when a registry is
+# already present. Reading persist read-only does not change Android.
+[Unit]
+Description=Import the erhai sensor registry from Android persist
+ConditionPathExists=/dev/disk/by-partlabel/persist
+After=systemd-udevd.service dev-disk-by\x2dpartlabel-persist.device
+Before=erhai-sensors-rpcd.service iio-sensor-proxy.service
+DefaultDependencies=no
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/erhai-import-sensors-from-persist
+TimeoutStartSec=60
+
+[Install]
+WantedBy=sysinit.target

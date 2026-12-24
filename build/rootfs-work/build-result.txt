@@ -1,0 +1,6 @@
+rootfs=/home/deepseekharness/debianforerhai/build/debian-rootfs
+built_at=2026-12-24T13:48:27+08:00
+note=salvaged after customize hook update-locale path fix; packages from mmdebstrap install phase reused
+package_count=1218
+rootfs_bytes=4260500260
+rootfs_size=4.2G

@@ -1,0 +1,11 @@
+# OnePlus Pad 2 Pro (erhai) desktop defaults for Debian 13 / GNOME 48.
+#
+# Adapted from erhai-device-support's 95_erhai-desktop.gschema.override.
+# The Ubuntu original lists Ubuntu-only desktop IDs (ubuntu-desktop-bootstrap,
+# snap-store, thunderbird, libreoffice-writer) and a [org.gnome.shell:ubuntu]
+# session-mode override; neither exists or is used on Debian. This list is
+# built from Debian's own 10_gnome-shell.gschema.override favorites plus this
+# tablet's rear-focus camera app; GNOME Shell ignores entries that are not
+# installed. Explicit user favorites always take precedence.
+[org.gnome.shell]
+favorite-apps = [ 'firefox-esr.desktop', 'org.gnome.Nautilus.desktop', 'org.gnome.Terminal.desktop', 'org.gnome.Console.desktop', 'io.github.erhai.FocusCamera.desktop', 'org.gnome.Calculator.desktop', 'org.gnome.TextEditor.desktop', 'org.gnome.Software.desktop', 'org.gnome.Yelp.desktop' ]

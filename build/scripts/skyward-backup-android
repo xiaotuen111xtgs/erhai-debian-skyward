@@ -1,0 +1,343 @@
+#!/system/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# skyward-backup-android -- Android-side helper to refresh the Android boot
+# set that skyward-to-android restores from Debian.
+#
+# While Android is running (root via adb root or KernelSU), copy the active
+# slot's boot, init_boot, vendor_boot and dtbo partitions into a directory
+# with SHA256SUMS. Copy that directory to Debian's
+# /usr/share/erhai-dualboot/android/ (root-owned) so a later return from
+# Debian restores the Android boot stack that is actually installed, not an
+# older shipped set. Run this after an Android OTA or kernel change, before
+# switching to Debian.
+#
+# Only the active slot is backed up; the inactive slot's images are not part
+# of the restore. Nothing is written to any partition. No reboot is involved.
+#
+# On the host this script is a plain sh script; run it with `sh
+# skyward-backup-android --dev-dir DIR --out DIR` for tests.
+
+set -u
+
+PROG=skyward-backup-android
+OUT=/sdcard/Download/skyward-android-backup
+SLOT_OPT=
+DEV_DIR=
+FORCE=0
+DRY_RUN=0
+TMPWORK=
+SLOT=
+OUT_PARENT=
+
+usage() {
+	cat <<'EOF'
+Usage: skyward-backup-android [OPTIONS]
+
+Copy the active slot's boot, init_boot, vendor_boot and dtbo partitions into
+a directory with SHA256SUMS, to refresh the Android restore set used by
+skyward-to-android on Debian.
+
+Options:
+  --out DIR          output directory (default:
+                     /sdcard/Download/skyward-android-backup)
+  --slot _a|_b       assert the active slot; must agree with detected
+                     evidence (ro.boot.slot_suffix, bootctl, /proc/cmdline)
+  --force            replace an existing output directory
+  --dry-run          show the plan; write nothing
+  --dev-dir DIR      resolve partitions as DIR/<name><slot> with a slot
+                     fixture in DIR/slot (tests); never reads real partitions
+  -h, --help         show this help
+
+Run as root on Android (adb root or KernelSU su). Exit codes:
+  0  success (including --dry-run)
+  1  usage or setup error (including not running as root)
+  2  active slot cannot be determined unambiguously
+  3  a required boot partition is missing or unreadable
+  4  copy or verification of a partition failed
+EOF
+}
+
+cleanup() {
+	if [ -n "${TMPWORK:-}" ] && [ -d "$TMPWORK" ]; then
+		rm -rf "$TMPWORK"
+	fi
+	TMPWORK=
+}
+trap cleanup EXIT
+trap 'exit 130' HUP INT
+trap 'exit 143' TERM
+
+fail() {
+	fail_code=$1
+	shift
+	printf '%s: error: %s\n' "$PROG" "$*" >&2
+	exit "$fail_code"
+}
+
+log() { printf '%s: %s\n' "$PROG" "$*"; }
+
+need_arg() {
+	[ "$2" -ge 2 ] && [ -n "$3" ] || fail 1 "$1 needs a value"
+}
+
+normalize_slot() {
+	case ${1:-} in
+		_a | a) printf '%s\n' _a ;;
+		_b | b) printf '%s\n' _b ;;
+		*) return 1 ;;
+	esac
+}
+
+sha_of() { sha256sum "$1" 2>/dev/null | cut -d' ' -f1; }
+
+while [ $# -gt 0 ]; do
+	case $1 in
+		--out)
+			need_arg "$1" "$#" "${2:-}"
+			OUT=$2
+			shift
+			;;
+		--out=*)
+			OUT=${1#--out=}
+			;;
+		--slot)
+			need_arg "$1" "$#" "${2:-}"
+			SLOT_OPT=$(normalize_slot "$2") || fail 1 "invalid --slot '$2' (expected _a or _b)"
+			shift
+			;;
+		--slot=*)
+			SLOT_OPT=$(normalize_slot "${1#--slot=}") || fail 1 "invalid --slot '${1#--slot=}' (expected _a or _b)"
+			;;
+		--force) FORCE=1 ;;
+		--dry-run) DRY_RUN=1 ;;
+		--dev-dir)
+			need_arg "$1" "$#" "${2:-}"
+			DEV_DIR=$2
+			shift
+			;;
+		--dev-dir=*)
+			DEV_DIR=${1#--dev-dir=}
+			;;
+		-h | --help)
+			usage
+			exit 0
+			;;
+		--)
+			shift
+			break
+			;;
+		-*)
+			fail 1 "unknown option: $1 (see --help)"
+			;;
+		*)
+			fail 1 "unexpected argument: $1 (see --help)"
+			;;
+	esac
+	shift
+done
+[ $# -eq 0 ] || fail 1 "unexpected argument: $1 (see --help)"
+[ -n "$OUT" ] || fail 1 "--out must not be empty"
+while :; do
+	case $OUT in
+		*/) OUT=${OUT%/} ;;
+		*) break ;;
+	esac
+done
+[ -n "$OUT" ] && [ "$OUT" != / ] || fail 1 "invalid --out '$OUT'"
+[ -z "$DEV_DIR" ] || [ -d "$DEV_DIR" ] || fail 1 "--dev-dir is not a directory: $DEV_DIR"
+command -v sha256sum >/dev/null 2>&1 || fail 1 "sha256sum is required"
+
+# Android needs root; fixtures run unprivileged.
+if [ -z "$DEV_DIR" ] && [ "$(id -u)" != 0 ]; then
+	fail 1 "must run as root on Android (adb root or KernelSU su); use --dev-dir DIR for file fixtures"
+fi
+
+# ---------------------------------------------------------------------------
+# Active slot: all readable evidence must agree.
+
+ev_slot=
+ev_src=
+add_evidence() { # <source> <value>
+	ae_name=$1
+	ae_raw=$2
+	[ -n "$ae_raw" ] || return 0
+	ae_val=$(normalize_slot "$ae_raw") || return 1
+	if [ -z "$ev_slot" ]; then
+		ev_slot=$ae_val
+		ev_src=$ae_name
+	elif [ "$ev_slot" != "$ae_val" ]; then
+		fail 2 "slot evidence conflicts: $ev_src says $ev_slot but $ae_name says $ae_val; refusing to guess"
+	fi
+	return 0
+}
+
+[ -z "$SLOT_OPT" ] || add_evidence "--slot" "$SLOT_OPT" || fail 1 "invalid --slot"
+
+if [ -n "$DEV_DIR" ]; then
+	if [ -e "$DEV_DIR/slot" ]; then
+		raw=$(tr -d ' \t\r\n' < "$DEV_DIR/slot" 2>/dev/null)
+		add_evidence "slot file" "$raw" || fail 2 "malformed slot file $DEV_DIR/slot: '$raw' (expected _a or _b)"
+	fi
+else
+	# Android property set by the bootloader (and init).
+	if command -v getprop >/dev/null 2>&1; then
+		raw=$(getprop ro.boot.slot_suffix 2>/dev/null | tr -d ' \t\r\n')
+		[ -z "$raw" ] || add_evidence "ro.boot.slot_suffix" "$raw" ||
+			fail 2 "malformed ro.boot.slot_suffix '$raw' (expected _a or _b)"
+	fi
+	# Android's boot control tool: get-current-slot -> 0/1, get-suffix -> _a/_b.
+	if command -v bootctl >/dev/null 2>&1; then
+		cur=$(bootctl get-current-slot 2>/dev/null | tr -d ' \t\r\n')
+		case $cur in
+			0 | 1)
+				raw=$(bootctl get-suffix "$cur" 2>/dev/null | tr -d ' \t\r\n')
+				[ -z "$raw" ] || add_evidence "bootctl" "$raw" ||
+					fail 2 "malformed bootctl suffix '$raw' (expected _a or _b)"
+				;;
+		esac
+	fi
+	if [ -r /proc/bootconfig ]; then
+		raw=$(awk '
+			/^[ \t]*androidboot\.slot_suffix[ \t]*=/ {
+				line = $0
+				sub(/^[^=]*=[ \t]*/, "", line)
+				sub(/[ \t\r]*$/, "", line)
+				gsub(/"/, "", line)
+				print line
+				exit
+			}' /proc/bootconfig 2>/dev/null)
+		[ -z "$raw" ] || add_evidence "/proc/bootconfig" "$raw" ||
+			fail 2 "malformed androidboot.slot_suffix '$raw' in /proc/bootconfig"
+	fi
+	for src_file in /proc/cmdline /proc/device-tree/chosen/bootargs; do
+		[ -r "$src_file" ] || continue
+		raw=$(tr -d '\000' < "$src_file" 2>/dev/null | tr ' \t\r\n' '\n' |
+			sed -n 's/^androidboot\.slot_suffix=//p' | sed 's/^"//; s/"$//' | head -n 1)
+		[ -z "$raw" ] || add_evidence "$src_file" "$raw" ||
+			fail 2 "malformed androidboot.slot_suffix '$raw' in $src_file"
+	done
+fi
+[ -n "$ev_slot" ] ||
+	fail 2 "cannot determine the active boot slot: no slot fixture/ro.boot.slot_suffix/bootctl/cmdline value and no --slot"
+SLOT=$ev_slot
+log "active slot: $SLOT (evidence: $ev_src)"
+
+# ---------------------------------------------------------------------------
+# Resolve source partitions and check they exist.
+
+SRC_LABELS="boot init_boot vendor_boot dtbo"
+src_boot=
+src_init_boot=
+src_vendor_boot=
+src_dtbo=
+for n in $SRC_LABELS; do
+	label="${n}${SLOT}"
+	src=
+	if [ -n "$DEV_DIR" ]; then
+		[ -e "$DEV_DIR/$label" ] && src=$DEV_DIR/$label
+	else
+		for base in /dev/block/by-name /dev/block/bootdevice/by-name; do
+			if [ -e "$base/$label" ]; then
+				src=$base/$label
+				break
+			fi
+		done
+		if [ -z "$src" ]; then
+			for uevent in /sys/class/block/*/uevent; do
+				[ -e "$uevent" ] || continue
+				grep -qx "PARTNAME=$label" "$uevent" 2>/dev/null || continue
+				udir=${uevent%/uevent}
+				src=/dev/${udir##*/}
+				break
+			done
+		fi
+	fi
+	if [ -z "$src" ] || [ ! -r "$src" ]; then
+		if [ "$n" = dtbo ]; then
+			log "dtbo$SLOT is absent (optional); the backup will have no dtbo.img"
+			continue
+		fi
+		fail 3 "required partition $label is missing or unreadable"
+	fi
+	case $n in
+		boot) src_boot=$src ;;
+		init_boot) src_init_boot=$src ;;
+		vendor_boot) src_vendor_boot=$src ;;
+		dtbo) src_dtbo=$src ;;
+	esac
+done
+
+log "output directory: $OUT"
+if [ "$DRY_RUN" = 1 ]; then
+	[ -n "$src_boot" ] && log "dry-run: would back up boot$SLOT ($src_boot)"
+	[ -n "$src_init_boot" ] && log "dry-run: would back up init_boot$SLOT ($src_init_boot)"
+	[ -n "$src_vendor_boot" ] && log "dry-run: would back up vendor_boot$SLOT ($src_vendor_boot)"
+	[ -n "$src_dtbo" ] && log "dry-run: would back up dtbo$SLOT ($src_dtbo)"
+	if [ -e "$OUT" ]; then
+		[ "$FORCE" = 1 ] || log "dry-run: $OUT exists and would be refused without --force"
+	fi
+	log "dry-run: nothing was written"
+	exit 0
+fi
+
+# ---------------------------------------------------------------------------
+# Copy to a temporary directory next to OUT, verify each copy, then install.
+
+if [ -e "$OUT" ] && [ "$FORCE" != 1 ]; then
+	fail 1 "output directory already exists: $OUT (use --force to replace it)"
+fi
+OUT_PARENT=$(dirname "$OUT")
+mkdir -p "$OUT_PARENT" 2>/dev/null || fail 1 "cannot create output parent directory: $OUT_PARENT"
+TMPWORK=$OUT.new.$$
+rm -rf "$TMPWORK" 2>/dev/null || fail 1 "cannot clear leftover temporary directory: $TMPWORK"
+mkdir -p "$TMPWORK" 2>/dev/null || fail 1 "cannot create temporary output directory: $TMPWORK"
+[ -f "$TMPWORK/SHA256SUMS" ] && rm -f "$TMPWORK/SHA256SUMS"
+
+log "copying the active-slot boot set (slot $SLOT)"
+for n in $SRC_LABELS; do
+	case $n in
+		boot) src=$src_boot ;;
+		init_boot) src=$src_init_boot ;;
+		vendor_boot) src=$src_vendor_boot ;;
+		dtbo) src=$src_dtbo ;;
+	esac
+	[ -n "$src" ] || continue
+	dst=$TMPWORK/$n.img
+	if ! dd if="$src" of="$dst" bs=1048576 2>/dev/null; then
+		fail 4 "reading $src failed; backup not installed"
+	fi
+	sync 2>/dev/null || true
+	src_sha=$(sha_of "$src")
+	file_sha=$(sha_of "$dst")
+	file_size=$(wc -c < "$dst" 2>/dev/null | tr -d ' \t\r\n')
+	if [ -z "$file_sha" ] || [ -z "$src_sha" ]; then
+		fail 4 "cannot hash $src or its copy; backup not installed"
+	fi
+	if [ "$src_sha" != "$file_sha" ] || [ -z "$file_size" ]; then
+		fail 4 "verification failed copying $src: source sha256 $src_sha, copy sha256 ${file_sha:-<none>}; backup not installed"
+	fi
+	printf '%s  %s.img\n' "$file_sha" "$n" >> "$TMPWORK/SHA256SUMS" ||
+		fail 4 "cannot write SHA256SUMS; backup not installed"
+	log "copied $n$SLOT ($file_size bytes, sha256 $file_sha) verified"
+done
+[ -s "$TMPWORK/SHA256SUMS" ] || fail 4 "no images were copied; backup incomplete"
+sync 2>/dev/null || true
+
+if [ -e "$OUT" ]; then
+	log "replacing existing output directory: $OUT"
+	rm -rf "$OUT" 2>/dev/null || fail 1 "cannot remove existing output directory: $OUT; backup not installed"
+fi
+if ! mv "$TMPWORK" "$OUT" 2>/dev/null; then
+	if ! ( mkdir -p "$OUT" 2>/dev/null && cp -R "$TMPWORK/." "$OUT/" 2>/dev/null ); then
+		fail 1 "cannot move or copy the backup into $OUT; backup not installed"
+	fi
+	rm -rf "$TMPWORK" 2>/dev/null || true
+fi
+TMPWORK=
+sync 2>/dev/null || true
+
+log "backup complete: $OUT"
+log "SHA256SUMS holds $(wc -l < "$OUT/SHA256SUMS" | tr -d ' \t\r\n') images"
+log "next: copy boot.img init_boot.img vendor_boot.img dtbo.img SHA256SUMS to the Debian rootfs at /usr/share/erhai-dualboot/android/ (root-owned, not world-writable) before running skyward-to-android"
+exit 0

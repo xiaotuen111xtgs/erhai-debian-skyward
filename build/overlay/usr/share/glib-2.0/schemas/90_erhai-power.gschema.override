@@ -1,0 +1,17 @@
+# OnePlus Pad 2 Pro (erhai) power defaults for Debian 13 / GNOME 48.
+#
+# Adapted from erhai-device-support's 90_erhai-power.gschema.override:
+# upstream targets Ubuntu 26.04's gnome-settings-daemon 50, whose
+# GsdPowerButtonActionType has a 'lock' choice. Debian 13 ships GNOME 48
+# (gnome-settings-daemon 48.1), whose enum only allows
+# nothing/suspend/hibernate/interactive; glib-compile-schemas ignores an
+# invalid choice ("not in the list of valid choices; ignoring override for
+# this key"), and its description says tablets always suspend on the power
+# key anyway. So 'power-button-action' is left at the GNOME 48 default and
+# logind keeps HandlePowerKey=ignore (/etc/systemd/logind.conf.d/90-erhai-power.conf)
+# so GSD owns the key. Locking on power is a GNOME 49/50 behaviour.
+#
+# The screensaver lock default is still valid and kept: the tablet locks on
+# suspend/blank by default.
+[org.gnome.desktop.screensaver]
+lock-enabled=true

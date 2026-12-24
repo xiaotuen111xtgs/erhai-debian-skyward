@@ -1,0 +1,216 @@
+# apt-cache policy evaluated against current trixie / trixie-backports arm64 indices
+# with the delivered rootfs's /etc/apt/preferences.d/10-erhai-rootfs and dpkg status
+# (mirrors what apt inside the rootfs resolves after 'apt update'; rootfs lists are cleaned).
+# generated 2026-12-24T13:53:22+08:00
+# rootfs=/home/deepseekharness/debianforerhai/build/debian-rootfs
+
+libgl1-mesa-dri:
+  Installed: 26.1.6-1~bpo13+1
+  Candidate: 26.1.6-1~bpo13+1
+  Version table:
+ *** 26.1.6-1~bpo13+1 990
+        100 http://deb.debian.org/debian trixie-backports/main arm64 Packages
+        100 /home/deepseekharness/debianforerhai/build/debian-rootfs/var/lib/dpkg/status
+     25.0.7-2+deb13u1 500
+        500 http://deb.debian.org/debian trixie/main arm64 Packages
+libegl-mesa0:
+  Installed: 26.1.6-1~bpo13+1
+  Candidate: 26.1.6-1~bpo13+1
+  Version table:
+ *** 26.1.6-1~bpo13+1 990
+        100 http://deb.debian.org/debian trixie-backports/main arm64 Packages
+        100 /home/deepseekharness/debianforerhai/build/debian-rootfs/var/lib/dpkg/status
+     25.0.7-2+deb13u1 500
+        500 http://deb.debian.org/debian trixie/main arm64 Packages
+libgbm1:
+  Installed: 26.1.6-1~bpo13+1
+  Candidate: 26.1.6-1~bpo13+1
+  Version table:
+ *** 26.1.6-1~bpo13+1 990
+        100 http://deb.debian.org/debian trixie-backports/main arm64 Packages
+        100 /home/deepseekharness/debianforerhai/build/debian-rootfs/var/lib/dpkg/status
+     25.0.7-2+deb13u1 500
+        500 http://deb.debian.org/debian trixie/main arm64 Packages
+libglx-mesa0:
+  Installed: 26.1.6-1~bpo13+1
+  Candidate: 26.1.6-1~bpo13+1
+  Version table:
+ *** 26.1.6-1~bpo13+1 990
+        100 http://deb.debian.org/debian trixie-backports/main arm64 Packages
+        100 /home/deepseekharness/debianforerhai/build/debian-rootfs/var/lib/dpkg/status
+     25.0.7-2+deb13u1 500
+        500 http://deb.debian.org/debian trixie/main arm64 Packages
+mesa-libgallium:
+  Installed: 26.1.6-1~bpo13+1
+  Candidate: 26.1.6-1~bpo13+1
+  Version table:
+ *** 26.1.6-1~bpo13+1 990
+        100 http://deb.debian.org/debian trixie-backports/main arm64 Packages
+        100 /home/deepseekharness/debianforerhai/build/debian-rootfs/var/lib/dpkg/status
+     25.0.7-2+deb13u1 500
+        500 http://deb.debian.org/debian trixie/main arm64 Packages
+mesa-vulkan-drivers:
+  Installed: 26.1.6-1~bpo13+1
+  Candidate: 26.1.6-1~bpo13+1
+  Version table:
+ *** 26.1.6-1~bpo13+1 990
+        100 http://deb.debian.org/debian trixie-backports/main arm64 Packages
+        100 /home/deepseekharness/debianforerhai/build/debian-rootfs/var/lib/dpkg/status
+     25.0.7-2+deb13u1 500
+        500 http://deb.debian.org/debian trixie/main arm64 Packages
+mesa-va-drivers:
+  Installed: 26.1.6-1~bpo13+1
+  Candidate: 26.1.6-1~bpo13+1
+  Version table:
+ *** 26.1.6-1~bpo13+1 990
+        100 http://deb.debian.org/debian trixie-backports/main arm64 Packages
+        100 /home/deepseekharness/debianforerhai/build/debian-rootfs/var/lib/dpkg/status
+     25.0.7-2+deb13u1 500
+        500 http://deb.debian.org/debian trixie/main arm64 Packages
+pipewire:
+  Installed: 1.6.9-2~bpo13+1
+  Candidate: 1.6.9-2~bpo13+1
+  Version table:
+ *** 1.6.9-2~bpo13+1 990
+        100 http://deb.debian.org/debian trixie-backports/main arm64 Packages
+        100 /home/deepseekharness/debianforerhai/build/debian-rootfs/var/lib/dpkg/status
+     1.4.2-1 500
+        500 http://deb.debian.org/debian trixie/main arm64 Packages
+pipewire-bin:
+  Installed: 1.6.9-2~bpo13+1
+  Candidate: 1.6.9-2~bpo13+1
+  Version table:
+ *** 1.6.9-2~bpo13+1 990
+        100 http://deb.debian.org/debian trixie-backports/main arm64 Packages
+        100 /home/deepseekharness/debianforerhai/build/debian-rootfs/var/lib/dpkg/status
+     1.4.2-1 500
+        500 http://deb.debian.org/debian trixie/main arm64 Packages
+pipewire-pulse:
+  Installed: 1.6.9-2~bpo13+1
+  Candidate: 1.6.9-2~bpo13+1
+  Version table:
+ *** 1.6.9-2~bpo13+1 990
+        100 http://deb.debian.org/debian trixie-backports/main arm64 Packages
+        100 /home/deepseekharness/debianforerhai/build/debian-rootfs/var/lib/dpkg/status
+     1.4.2-1 500
+        500 http://deb.debian.org/debian trixie/main arm64 Packages
+pipewire-alsa:
+  Installed: 1.6.9-2~bpo13+1
+  Candidate: 1.6.9-2~bpo13+1
+  Version table:
+ *** 1.6.9-2~bpo13+1 990
+        100 http://deb.debian.org/debian trixie-backports/main arm64 Packages
+        100 /home/deepseekharness/debianforerhai/build/debian-rootfs/var/lib/dpkg/status
+     1.4.2-1 500
+        500 http://deb.debian.org/debian trixie/main arm64 Packages
+wireplumber:
+  Installed: 0.5.12-1~bpo13+1
+  Candidate: 0.5.12-1~bpo13+1
+  Version table:
+ *** 0.5.12-1~bpo13+1 990
+        100 http://deb.debian.org/debian trixie-backports/main arm64 Packages
+        100 /home/deepseekharness/debianforerhai/build/debian-rootfs/var/lib/dpkg/status
+     0.5.8-2 500
+        500 http://deb.debian.org/debian trixie/main arm64 Packages
+libspa-0.2-bluetooth:
+  Installed: 1.6.9-2~bpo13+1
+  Candidate: 1.6.9-2~bpo13+1
+  Version table:
+ *** 1.6.9-2~bpo13+1 990
+        100 http://deb.debian.org/debian trixie-backports/main arm64 Packages
+        100 /home/deepseekharness/debianforerhai/build/debian-rootfs/var/lib/dpkg/status
+     1.4.2-1 500
+        500 http://deb.debian.org/debian trixie/main arm64 Packages
+libspa-0.2-libcamera:
+  Installed: 1.6.9-2~bpo13+1
+  Candidate: 1.6.9-2~bpo13+1
+  Version table:
+ *** 1.6.9-2~bpo13+1 990
+        100 http://deb.debian.org/debian trixie-backports/main arm64 Packages
+        100 /home/deepseekharness/debianforerhai/build/debian-rootfs/var/lib/dpkg/status
+     1.4.2-1 500
+        500 http://deb.debian.org/debian trixie/main arm64 Packages
+gstreamer1.0-pipewire:
+  Installed: 1.6.9-2~bpo13+1
+  Candidate: 1.6.9-2~bpo13+1
+  Version table:
+ *** 1.6.9-2~bpo13+1 990
+        100 http://deb.debian.org/debian trixie-backports/main arm64 Packages
+        100 /home/deepseekharness/debianforerhai/build/debian-rootfs/var/lib/dpkg/status
+     1.4.2-1 500
+        500 http://deb.debian.org/debian trixie/main arm64 Packages
+libcamera0.7:
+  Installed: 0.7.1-1~bpo13+1
+  Candidate: 0.7.1-1~bpo13+1
+  Version table:
+ *** 0.7.1-1~bpo13+1 990
+        100 http://deb.debian.org/debian trixie-backports/main arm64 Packages
+        100 /home/deepseekharness/debianforerhai/build/debian-rootfs/var/lib/dpkg/status
+libcamera0.8:
+  Installed: 0.8.0-4~bpo13+1
+  Candidate: 0.8.0-4~bpo13+1
+  Version table:
+ *** 0.8.0-4~bpo13+1 990
+        100 http://deb.debian.org/debian trixie-backports/main arm64 Packages
+        100 /home/deepseekharness/debianforerhai/build/debian-rootfs/var/lib/dpkg/status
+libcamera-ipa:
+  Installed: 0.8.0-4~bpo13+1
+  Candidate: 0.8.0-4~bpo13+1
+  Version table:
+ *** 0.8.0-4~bpo13+1 990
+        100 http://deb.debian.org/debian trixie-backports/main arm64 Packages
+        100 /home/deepseekharness/debianforerhai/build/debian-rootfs/var/lib/dpkg/status
+     0.4.0-7 500
+        500 http://deb.debian.org/debian trixie/main arm64 Packages
+libcamera-tools:
+  Installed: 0.8.0-4~bpo13+1
+  Candidate: 0.8.0-4~bpo13+1
+  Version table:
+ *** 0.8.0-4~bpo13+1 990
+        100 http://deb.debian.org/debian trixie-backports/main arm64 Packages
+        100 /home/deepseekharness/debianforerhai/build/debian-rootfs/var/lib/dpkg/status
+     0.4.0-7 500
+        500 http://deb.debian.org/debian trixie/main arm64 Packages
+gstreamer1.0-libcamera:
+  Installed: 0.8.0-4~bpo13+1
+  Candidate: 0.8.0-4~bpo13+1
+  Version table:
+ *** 0.8.0-4~bpo13+1 990
+        100 http://deb.debian.org/debian trixie-backports/main arm64 Packages
+        100 /home/deepseekharness/debianforerhai/build/debian-rootfs/var/lib/dpkg/status
+     0.4.0-7 500
+        500 http://deb.debian.org/debian trixie/main arm64 Packages
+libcamera0.4:
+  Installed: (none)
+  Candidate: 0.4.0-7
+  Version table:
+     0.4.0-7 500
+        500 http://deb.debian.org/debian trixie/main arm64 Packages
+libva2:
+  Installed: 2.22.0-3
+  Candidate: 2.22.0-3
+  Version table:
+ *** 2.22.0-3 500
+        500 http://deb.debian.org/debian trixie/main arm64 Packages
+        100 /home/deepseekharness/debianforerhai/build/debian-rootfs/var/lib/dpkg/status
+upower:
+  Installed: 1.90.9-1
+  Candidate: 1.90.9-1
+  Version table:
+ *** 1.90.9-1 500
+        500 http://deb.debian.org/debian trixie/main arm64 Packages
+        100 /home/deepseekharness/debianforerhai/build/debian-rootfs/var/lib/dpkg/status
+tuned:
+  Installed: 2.25.1-1
+  Candidate: 2.25.1-1
+  Version table:
+ *** 2.25.1-1 500
+        500 http://deb.debian.org/debian trixie/main arm64 Packages
+        100 /home/deepseekharness/debianforerhai/build/debian-rootfs/var/lib/dpkg/status
+tuned-ppd:
+  Installed: 2.25.1-1
+  Candidate: 2.25.1-1
+  Version table:
+ *** 2.25.1-1 500
+        500 http://deb.debian.org/debian trixie/main arm64 Packages
+        100 /home/deepseekharness/debianforerhai/build/debian-rootfs/var/lib/dpkg/status

@@ -1,0 +1,518 @@
+diff --git a/crates/skyward-install/src/run.rs b/crates/skyward-install/src/run.rs
+index 1b1517b..fe9268e 100644
+--- a/crates/skyward-install/src/run.rs
++++ b/crates/skyward-install/src/run.rs
+@@ -472,7 +472,7 @@ fn install_system(ctx: &Context, contents: &skyward_systems::package::Contents)
+         return refused(Refusal::SystemInstalled(other.name));
+     }
+     let slot = skyward_vab::current_slot()?.context("not an A/B phone")?;
+-    let room = skyward_systems::install::room_now(slot)?;
++    let room = skyward_systems::install::room_now(slot, contents.vendor_boot > 0)?;
+     let sizes = skyward_systems::install::sizes(contents.least(), room);
+     if sizes.is_empty() {
+         return refused(Refusal::NoRoom { least: contents.least(), room });
+diff --git a/crates/skyward-systems/src/install.rs b/crates/skyward-systems/src/install.rs
+index 2755cd8..5541211 100644
+--- a/crates/skyward-systems/src/install.rs
++++ b/crates/skyward-systems/src/install.rs
+@@ -60,10 +60,10 @@ pub fn overview(state: &State, installed: Named, changed: bool, held: Held) -> O
+ impl Store {
+     /// A store's bytes for the phone's partitions, where the store is not
+     /// made yet; none where it is.
+-    pub fn needed(state: &State, boot: u64, init_boot: u64) -> u64 {
++    pub fn needed(state: &State, boot: u64, init_boot: u64, vendor_boot: u64) -> u64 {
+         match state.store {
+             Some(_) => 0,
+-            None => Store::size_for(boot, init_boot),
++            None => Store::size_for(boot, init_boot, vendor_boot),
+         }
+     }
+ }
+@@ -75,7 +75,7 @@ pub use sys::*;
+ mod sys {
+     use super::*;
+     use crate::boot::{self, Start};
+-    use crate::package::{Contents, BOOT, INIT_BOOT, ROOT};
++    use crate::package::{Contents, BOOT, INIT_BOOT, ROOT, VENDOR_BOOT};
+     use anyhow::Result;
+     use crate::state::{System, Who, PATH};
+     use crate::store::{self, OTHER};
+@@ -109,10 +109,11 @@ mod sys {
+     }
+ 
+     /// The room for a root, in the data partition as it is now.
+-    pub fn room_now(slot: Slot) -> Result<u64> {
++    pub fn room_now(slot: Slot, with_vendor_boot: bool) -> Result<u64> {
+         let state = state()?;
+         let size = |name: &str| skyward_block::size_bytes(store::partition(by_name(), name, slot));
+-        let needed = Store::needed(&state, size(store::BOOT)?, size(store::INIT_BOOT)?);
++        let vendor = if with_vendor_boot { size(store::VENDOR_BOOT)? } else { 0 };
++        let needed = Store::needed(&state, size(store::BOOT)?, size(store::INIT_BOOT)?, vendor);
+         Ok(room(free()?, needed, skyward_block::size_bytes(by_name().join("super"))?))
+     }
+ 
+@@ -240,6 +241,12 @@ mod sys {
+     /// from when the other system was installed.
+     pub fn changed(state: &State, slot: Slot) -> Result<bool> {
+         let Some(system) = &state.system else { return Ok(false) };
++        // A system that brings its own vendor_boot starts with its own
++        // device tree, so the installed system's vendor_boot changing does
++        // not affect it.
++        if state.store.as_ref().is_some_and(|store| store.vendor_boot > 0) {
++            return Ok(false);
++        }
+         Ok(sum_of(&store::partition(by_name(), "vendor_boot", slot))? != system.vendor_boot
+             || sum_of(&store::partition(by_name(), "dtbo", slot))? != system.dtbo)
+     }
+@@ -260,14 +267,21 @@ mod sys {
+         ensure!(state.switching.is_none(), "a switch begun before is not done yet");
+         ensure!(state.system.is_none(), "another system is installed already");
+         ensure!(size >= contents.least(), "a root of {size} bytes is less than the {} the system takes", contents.least());
+-        let room = room_now(slot)?;
++        let room = room_now(slot, contents.vendor_boot > 0)?;
+         ensure!(size <= room, "the data partition has room for {room} bytes, less than {size}");
+         let folder = Path::new(FOLDER);
+         fs::create_dir_all(folder).with_context(|| format!("make {}", folder.display()))?;
+-        if state.store.is_none() {
+-            let (boot, init_boot) = (skyward_block::size_bytes(store::partition(by_name(), store::BOOT, slot))?, skyward_block::size_bytes(store::partition(by_name(), store::INIT_BOOT, slot))?);
+-            let area = area::create(&folder.join("store"), Store::size_for(boot, init_boot), &mut |done, total| progress(Step::Allocating { done, total }))?;
+-            state.store = Some(Store { area, boot, init_boot });
++        let (boot, init_boot) = (skyward_block::size_bytes(store::partition(by_name(), store::BOOT, slot))?, skyward_block::size_bytes(store::partition(by_name(), store::INIT_BOOT, slot))?);
++        let vendor_boot = if contents.vendor_boot > 0 { skyward_block::size_bytes(store::partition(by_name(), store::VENDOR_BOOT, slot))? } else { 0 };
++        if state.store.as_ref().is_none_or(|store| store.vendor_boot != vendor_boot) {
++            // An older store without vendor_boot images is replaced: no
++            // system is installed at this point, so it holds no boot set
++            // that would be lost.
++            if let Some(old) = state.store.take() {
++                old.area.remove().context("remove the store of the earlier layout")?;
++            }
++            let area = area::create(&folder.join("store"), Store::size_for(boot, init_boot, vendor_boot), &mut |done, total| progress(Step::Allocating { done, total }))?;
++            state.store = Some(Store { area, boot, init_boot, vendor_boot });
+             state.save(path)?;
+         }
+         let id = contents.manifest.id.clone();
+@@ -286,10 +300,17 @@ mod sys {
+                 }
+                 false => (boot::init_boot(&fs::read(store::partition(by_name(), store::INIT_BOOT, slot)).context("read the phone's init_boot")?, program, &start)?, None),
+             };
++            let vendor_image = if contents.vendor_boot > 0 {
++                let mut image = Vec::with_capacity(contents.vendor_boot as usize);
++                zip.by_name(VENDOR_BOOT).context("open vendor_boot.img")?.read_to_end(&mut image).context("read vendor_boot.img")?;
++                image
++            } else {
++                Vec::new()
++            };
+             let set = with_store(&state, |device| {
+                 let mut image = zip.by_name(BOOT).context("open boot.img")?;
+                 let store = state.store.as_ref().expect("made above");
+-                store::put(store, device, OTHER, &mut image, contents.boot, &init_boot)
++                store::put(store, device, OTHER, &mut image, contents.boot, &init_boot, &vendor_image)
+             })?;
+             Ok(System {
+                 id: id.clone(),
+diff --git a/crates/skyward-systems/src/package.rs b/crates/skyward-systems/src/package.rs
+index ea60c6c..e3dee13 100644
+--- a/crates/skyward-systems/src/package.rs
++++ b/crates/skyward-systems/src/package.rs
+@@ -11,6 +11,10 @@ use zip::ZipArchive;
+ pub const MANIFEST: &str = "system.toml";
+ pub const BOOT: &str = "boot.img";
+ pub const INIT_BOOT: &str = "init_boot.img";
++/// A system that brings its own device tree in its own vendor_boot image:
++/// the installed system's vendor_boot is left alone, and this one is
++/// written with the boot set when the system starts.
++pub const VENDOR_BOOT: &str = "vendor_boot.img";
+ pub const ROOT: &str = "rootfs.img";
+ 
+ #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+@@ -46,6 +50,9 @@ pub struct Contents {
+     pub root: u64,
+     /// The system brings its own init_boot image.
+     pub init_boot: bool,
++    /// The vendor_boot partition's bytes, where the system brings its own
++    /// vendor_boot image; zero where it starts with the installed system's.
++    pub vendor_boot: u64,
+ }
+ 
+ impl Contents {
+@@ -72,7 +79,15 @@ pub fn read<R: Read + Seek>(zip: &mut ZipArchive<R>) -> Result<Contents> {
+     let boot = size(zip, BOOT)?;
+     let root = size(zip, ROOT)?;
+     ensure!(boot > 0 && root > 0, "the package's boot or root image is empty");
+-    Ok(Contents { manifest, boot, root, init_boot: zip.index_for_name(INIT_BOOT).is_some() })
++    let vendor_boot = match zip.index_for_name(VENDOR_BOOT) {
++        Some(_) => {
++            let bytes = size(zip, VENDOR_BOOT)?;
++            ensure!(bytes > 0, "the package's vendor_boot image is empty");
++            bytes
++        }
++        None => 0,
++    };
++    Ok(Contents { manifest, boot, root, init_boot: zip.index_for_name(INIT_BOOT).is_some(), vendor_boot })
+ }
+ 
+ fn check(m: &Manifest) -> Result<()> {
+@@ -110,7 +125,7 @@ pub(crate) mod tests {
+         let mut archive = ZipArchive::new(Cursor::new(bytes)).unwrap();
+         assert!(is_system(&archive));
+         let c = read(&mut archive).unwrap();
+-        assert_eq!((c.manifest.id.as_str(), c.manifest.init.as_str(), c.boot, c.root, c.init_boot), ("test", "/sbin/init", 300, 1000, false));
++        assert_eq!((c.manifest.id.as_str(), c.manifest.init.as_str(), c.boot, c.root, c.init_boot, c.vendor_boot), ("test", "/sbin/init", 300, 1000, false, 0));
+         assert_eq!(c.least(), 1000);
+     }
+ 
+@@ -130,5 +145,7 @@ pub(crate) mod tests {
+         let minimum = b"id = \"x\"\nname = \"x\"\nversion = \"1\"\nfilesystem = \"ext4\"\nminimum = 4096\n";
+         let c = read_of(&[(MANIFEST, minimum), (BOOT, &[1u8; 3]), (ROOT, &[1u8; 3]), (INIT_BOOT, &[1u8; 3])]).unwrap();
+         assert_eq!((c.least(), c.init_boot), (4096, true));
++        let c = read_of(&[(MANIFEST, MANIFEST_TEXT), (BOOT, &[1u8; 3]), (ROOT, &[2u8; 3]), (VENDOR_BOOT, &[4u8; 5])]).unwrap();
++        assert_eq!(c.vendor_boot, 5);
+     }
+ }
+diff --git a/crates/skyward-systems/src/state.rs b/crates/skyward-systems/src/state.rs
+index 0e0d011..e96c2ce 100644
+--- a/crates/skyward-systems/src/state.rs
++++ b/crates/skyward-systems/src/state.rs
+@@ -43,6 +43,11 @@ pub struct State {
+ pub struct Written {
+     pub boot: String,
+     pub init_boot: String,
++    /// The vendor_boot image written for the other system, where it brings
++    /// one of its own; empty for systems that start with the installed
++    /// system's vendor_boot.
++    #[serde(default)]
++    pub vendor_boot: String,
+ }
+ 
+ /// The area the boot sets are kept in, and how large the partitions they
+@@ -54,6 +59,11 @@ pub struct Store {
+     pub boot: u64,
+     /// The init_boot partition's bytes.
+     pub init_boot: u64,
++    /// The vendor_boot partition's bytes, where the second system brings
++    /// its own vendor_boot image (its device tree and early ramdisk). Zero
++    /// for a system that starts with the installed system's vendor_boot.
++    #[serde(default)]
++    pub vendor_boot: u64,
+ }
+ 
+ /// A boot set in an entry of the store, by the SHA-256 of each partition's
+@@ -63,6 +73,8 @@ pub struct Saved {
+     pub entry: u32,
+     pub boot: String,
+     pub init_boot: String,
++    #[serde(default)]
++    pub vendor_boot: String,
+ }
+ 
+ /// The other system.
+@@ -171,8 +183,8 @@ pub(crate) mod tests {
+         let path = dir.path().join("skyward/systems.toml");
+         assert_eq!(State::load(&path).unwrap(), State::default(), "nothing kept, nothing installed");
+         let state = State {
+-            store: Some(Store { area: area("/data/skyward/systems/store", 4096 + 3 * 8192), boot: 4096, init_boot: 4096 }),
+-            saved: Some(Saved { entry: 1, boot: "aa".into(), init_boot: "bb".into() }),
++            store: Some(Store { area: area("/data/skyward/systems/store", 4096 + 3 * 8192), boot: 4096, init_boot: 4096, vendor_boot: 0 }),
++            saved: Some(Saved { entry: 1, boot: "aa".into(), init_boot: "bb".into(), vendor_boot: String::new() }),
+             system: Some(System {
+                 id: "test".into(),
+                 name: "Test".into(),
+@@ -180,13 +192,13 @@ pub(crate) mod tests {
+                 filesystem: "ext4".into(),
+                 init: "/sbin/init".into(),
+                 root: area("/data/skyward/systems/test", 1 << 20),
+-                set: Saved { entry: 2, boot: "cc".into(), init_boot: "dd".into() },
++                set: Saved { entry: 2, boot: "cc".into(), init_boot: "dd".into(), vendor_boot: String::new() },
+                 own_ramdisk: Some(4096),
+                 vendor_boot: "ee".into(),
+                 dtbo: "ff".into(),
+             }),
+             occupied: Some("_a".into()),
+-            written: Some(Written { boot: "cc".into(), init_boot: "11".into() }),
++            written: Some(Written { boot: "cc".into(), init_boot: "11".into(), vendor_boot: String::new() }),
+             switching: Some(Switching { to: Who::Installed, slot: "_a".into(), saved: false }),
+         };
+         state.save(&path).unwrap();
+diff --git a/crates/skyward-systems/src/store.rs b/crates/skyward-systems/src/store.rs
+index e00872b..89b149b 100644
+--- a/crates/skyward-systems/src/store.rs
++++ b/crates/skyward-systems/src/store.rs
+@@ -18,17 +18,18 @@ pub const OTHER: u32 = 2;
+ /// The partitions a boot set fills.
+ pub const BOOT: &str = "boot";
+ pub const INIT_BOOT: &str = "init_boot";
++pub const VENDOR_BOOT: &str = "vendor_boot";
+ const CHUNK: usize = 1 << 20;
+ 
+ impl Store {
+     /// The bytes a store takes for partitions of these sizes.
+-    pub fn size_for(boot: u64, init_boot: u64) -> u64 {
+-        HEADER + ENTRIES * (boot + init_boot)
++    pub fn size_for(boot: u64, init_boot: u64, vendor_boot: u64) -> u64 {
++        HEADER + ENTRIES * (boot + init_boot + vendor_boot)
+     }
+ 
+     /// Where `entry` starts in the store.
+     fn offset(&self, entry: u32) -> u64 {
+-        HEADER + u64::from(entry) * (self.boot + self.init_boot)
++        HEADER + u64::from(entry) * (self.boot + self.init_boot + self.vendor_boot)
+     }
+ 
+     /// The entry the installed system's next save goes to: the one its last
+@@ -90,6 +91,9 @@ fn parts(store: &Store, dir: &Path, slot: Slot) -> Vec<(&'static str, PathBuf, u
+     if store.init_boot > 0 {
+         parts.push((INIT_BOOT, partition(dir, INIT_BOOT, slot), store.init_boot, store.boot));
+     }
++    if store.vendor_boot > 0 {
++        parts.push((VENDOR_BOOT, partition(dir, VENDOR_BOOT, slot), store.vendor_boot, store.boot + store.init_boot));
++    }
+     parts
+ }
+ 
+@@ -106,7 +110,12 @@ pub fn save(store: &Store, device: &Path, entry: u32, dir: &Path, slot: Slot) ->
+         sums.push(sum);
+     }
+     out.sync_all().with_context(|| format!("sync {}", device.display()))?;
+-    let saved = Saved { entry, boot: sums[0].clone(), init_boot: sums.get(1).cloned().unwrap_or_default() };
++    let saved = Saved {
++        entry,
++        boot: sums[0].clone(),
++        init_boot: sums.get(1).cloned().unwrap_or_default(),
++        vendor_boot: sums.get(2).cloned().unwrap_or_default(),
++    };
+     check(store, device, &saved)?;
+     Ok(saved)
+ }
+@@ -119,6 +128,9 @@ pub fn check(store: &Store, device: &Path, saved: &Saved) -> Result<()> {
+     if store.init_boot > 0 {
+         ensure!(sum(&mut f, at + store.boot, store.init_boot)? == saved.init_boot, "the store's entry {} holds another init_boot image than was saved", saved.entry);
+     }
++    if store.vendor_boot > 0 {
++        ensure!(sum(&mut f, at + store.boot + store.init_boot, store.vendor_boot)? == saved.vendor_boot, "the store's entry {} holds another vendor_boot image than was saved", saved.entry);
++    }
+     Ok(())
+ }
+ 
+@@ -141,7 +153,11 @@ pub fn held(store: &Store, dir: &Path, slot: Slot) -> Result<Written> {
+     for (_, path, len, _) in parts(store, dir, slot) {
+         sums.push(sum(&mut open(&path, false)?, 0, len).with_context(|| format!("read {}", path.display()))?);
+     }
+-    Ok(Written { boot: sums[0].clone(), init_boot: sums.get(1).cloned().unwrap_or_default() })
++    Ok(Written {
++        boot: sums[0].clone(),
++        init_boot: sums.get(1).cloned().unwrap_or_default(),
++        vendor_boot: sums.get(2).cloned().unwrap_or_default(),
++    })
+ }
+ 
+ /// Write the boot set `saved` names into the partitions of `slot`, once the
+@@ -156,7 +172,7 @@ pub fn restore(store: &Store, device: &Path, saved: &Saved, dir: &Path, slot: Sl
+     }
+     let mut from = open(device, false)?;
+     let mut sums = Vec::new();
+-    for ((name, path, len, within), want) in parts(store, dir, slot).into_iter().zip([&saved.boot, &saved.init_boot]) {
++    for ((name, path, len, within), want) in parts(store, dir, slot).into_iter().zip([&saved.boot, &saved.init_boot, &saved.vendor_boot]) {
+         let mut out = open(&path, true)?;
+         let written = match init_boot.filter(|_| name == INIT_BOOT) {
+             Some(image) => {
+@@ -173,21 +189,37 @@ pub fn restore(store: &Store, device: &Path, saved: &Saved, dir: &Path, slot: Sl
+         ensure!(sum(&mut out, 0, len)? == written, "{} reads back different from what was written", path.display());
+         sums.push(written);
+     }
+-    Ok(Written { boot: sums[0].clone(), init_boot: sums.get(1).cloned().unwrap_or_default() })
++    Ok(Written {
++        boot: sums[0].clone(),
++        init_boot: sums.get(1).cloned().unwrap_or_default(),
++        vendor_boot: sums.get(2).cloned().unwrap_or_default(),
++    })
+ }
+ 
+-/// Write a boot set made up of `boot`, `boot_len` bytes, and `init_boot`
+-/// into `entry` of the store, each followed by zeros to its partition's
+-/// size, and read the entry back.
+-pub fn put(store: &Store, device: &Path, entry: u32, boot: &mut dyn Read, boot_len: u64, init_boot: &[u8]) -> Result<Saved> {
++/// Write a boot set made up of `boot`, `boot_len` bytes, `init_boot` and,
++/// where the store keeps one, `vendor_boot`, into `entry` of the store,
++/// each followed by zeros to its partition's size, and read the entry back.
++pub fn put(store: &Store, device: &Path, entry: u32, boot: &mut dyn Read, boot_len: u64, init_boot: &[u8], vendor_boot: &[u8]) -> Result<Saved> {
+     ensure!(boot_len <= store.boot, "the boot image takes {boot_len} bytes, more than the {} of the boot partition", store.boot);
+     ensure!(init_boot.len() as u64 <= store.init_boot, "the init_boot image takes {} bytes, more than the {} of the init_boot partition", init_boot.len(), store.init_boot);
++    ensure!(store.vendor_boot > 0 || vendor_boot.is_empty(), "the store holds no vendor_boot image to write");
++    ensure!(vendor_boot.len() as u64 <= store.vendor_boot, "the vendor_boot image takes {} bytes, more than the {} of the vendor_boot partition", vendor_boot.len(), store.vendor_boot);
+     let mut out = open(device, true)?;
+     out.seek(SeekFrom::Start(store.offset(entry)))?;
+     let boot_sum = copy(&mut boot.take(boot_len).chain(io::repeat(0).take(store.boot - boot_len)), &mut out, store.boot)?;
+     let init_sum = copy(&mut init_boot.chain(io::repeat(0).take(store.init_boot - init_boot.len() as u64)), &mut out, store.init_boot)?;
++    let vendor_sum = if store.vendor_boot > 0 {
++        copy(&mut vendor_boot.chain(io::repeat(0).take(store.vendor_boot - vendor_boot.len() as u64)), &mut out, store.vendor_boot)?
++    } else {
++        String::new()
++    };
+     out.sync_all().with_context(|| format!("sync {}", device.display()))?;
+-    let saved = Saved { entry, boot: boot_sum, init_boot: if store.init_boot > 0 { init_sum } else { String::new() } };
++    let saved = Saved {
++        entry,
++        boot: boot_sum,
++        init_boot: if store.init_boot > 0 { init_sum } else { String::new() },
++        vendor_boot: vendor_sum,
++    };
+     check(store, device, &saved)?;
+     Ok(saved)
+ }
+@@ -201,7 +233,7 @@ pub(crate) mod tests {
+     /// KiB, and the two partitions of both slots in `dir`, each filled with
+     /// one byte.
+     pub fn bench(dir: &Path) -> (Store, PathBuf) {
+-        let store = Store { area: area("/data/skyward/systems/store", Store::size_for(8192, 16384)), boot: 8192, init_boot: 16384 };
++        let store = Store { area: area("/data/skyward/systems/store", Store::size_for(8192, 16384, 0)), boot: 8192, init_boot: 16384, vendor_boot: 0 };
+         let device = dir.join("store");
+         std::fs::write(&device, vec![0u8; store.area.size as usize]).unwrap();
+         for (name, len, fill) in [("boot_a", 8192, 0xa1), ("init_boot_a", 16384, 0xa2), ("boot_b", 8192, 0xb1), ("init_boot_b", 16384, 0xb2)] {
+@@ -243,7 +275,7 @@ pub(crate) mod tests {
+     fn an_init_boot_image_given_goes_in_place_of_the_one_stored() {
+         let dir = tempfile::tempdir().unwrap();
+         let (store, device) = bench(dir.path());
+-        let saved = put(&store, &device, OTHER, &mut &[7u8; 8192][..], 8192, &[9u8; 100]).unwrap();
++        let saved = put(&store, &device, OTHER, &mut &[7u8; 8192][..], 8192, &[9u8; 100], &[]).unwrap();
+         let stored = init_boot(&store, &device, &saved).unwrap();
+         assert_eq!((&stored[..100], stored[100..].iter().all(|&b| b == 0), stored.len()), (&[9u8; 100][..], true, 16384), "the image stored, whole");
+         restore(&store, &device, &saved, dir.path(), Slot::A, Some(&[3u8; 200])).unwrap();
+@@ -259,7 +291,7 @@ pub(crate) mod tests {
+     fn an_init_boot_image_damaged_in_the_store_is_not_read() {
+         let dir = tempfile::tempdir().unwrap();
+         let (store, device) = bench(dir.path());
+-        let saved = put(&store, &device, OTHER, &mut &[7u8; 8192][..], 8192, &[9u8; 100]).unwrap();
++        let saved = put(&store, &device, OTHER, &mut &[7u8; 8192][..], 8192, &[9u8; 100], &[]).unwrap();
+         let mut bytes = std::fs::read(&device).unwrap();
+         bytes[(store.offset(OTHER) + store.boot + 50) as usize] ^= 1;
+         std::fs::write(&device, bytes).unwrap();
+@@ -270,19 +302,51 @@ pub(crate) mod tests {
+     fn a_new_boot_set_is_padded_to_its_partitions() {
+         let dir = tempfile::tempdir().unwrap();
+         let (store, device) = bench(dir.path());
+-        let saved = put(&store, &device, OTHER, &mut &[7u8; 5000][..], 5000, &[9u8; 100]).unwrap();
++        let saved = put(&store, &device, OTHER, &mut &[7u8; 5000][..], 5000, &[9u8; 100], &[]).unwrap();
+         restore(&store, &device, &saved, dir.path(), Slot::B, None).unwrap();
+         let boot = std::fs::read(dir.path().join("boot_b")).unwrap();
+         assert_eq!((&boot[..5000], &boot[5000..]), (&[7u8; 5000][..], &[0u8; 3192][..]));
+         let init = std::fs::read(dir.path().join("init_boot_b")).unwrap();
+         assert_eq!((&init[..100], init[100..].iter().all(|&b| b == 0)), (&[9u8; 100][..], true));
+-        assert!(put(&store, &device, OTHER, &mut &[7u8; 9000][..], 9000, &[]).is_err(), "larger than the boot partition");
++        assert!(put(&store, &device, OTHER, &mut &[7u8; 9000][..], 9000, &[], &[]).is_err(), "larger than the boot partition");
++    }
++
++    #[test]
++    fn a_vendor_boot_image_is_saved_restored_and_checked_with_its_boot_set() {
++        let dir = tempfile::tempdir().unwrap();
++        let path = dir.path();
++        let store = Store { area: area("/data/skyward/systems/store", Store::size_for(8192, 16384, 24576)), boot: 8192, init_boot: 16384, vendor_boot: 24576 };
++        let device = path.join("store");
++        std::fs::write(&device, vec![0u8; store.area.size as usize]).unwrap();
++        for (name, len, fill) in [
++            ("boot_a", 8192, 0xa1), ("init_boot_a", 16384, 0xa2), ("vendor_boot_a", 24576, 0xa3),
++            ("boot_b", 8192, 0xb1), ("init_boot_b", 16384, 0xb2), ("vendor_boot_b", 24576, 0xb3),
++        ] {
++            std::fs::write(path.join(name), vec![fill; len]).unwrap();
++        }
++        let saved = save(&store, &device, 1, path, Slot::A).unwrap();
++        assert_eq!(saved.vendor_boot.len(), 64);
++        std::fs::write(path.join("vendor_boot_a"), vec![0u8; 24576]).unwrap();
++        restore(&store, &device, &saved, path, Slot::A, None).unwrap();
++        assert_eq!(std::fs::read(path.join("vendor_boot_a")).unwrap(), vec![0xa3; 24576]);
++        assert_eq!(std::fs::read(path.join("vendor_boot_b")).unwrap(), vec![0xb3; 24576], "the other slot left alone");
++
++        let written = put(&store, &device, OTHER, &mut &[7u8; 8192][..], 8192, &[9u8; 16384], &[5u8; 24576]).unwrap();
++        assert_eq!(restore(&store, &device, &written, path, Slot::A, Some(&[3u8; 16384])).unwrap().vendor_boot, written.vendor_boot);
++        assert_eq!(std::fs::read(path.join("vendor_boot_a")).unwrap(), vec![5u8; 24576]);
++        assert_eq!(std::fs::read(path.join("init_boot_a")).unwrap()[..200], [3u8; 200], "the program image replaces the stored one");
++        assert_eq!(held(&store, path, Slot::A).unwrap().vendor_boot, written.vendor_boot);
++
++        let mut damaged = std::fs::read(&device).unwrap();
++        damaged[(store.offset(OTHER) + store.boot + store.init_boot + 10) as usize] ^= 1;
++        std::fs::write(&device, damaged).unwrap();
++        assert!(restore(&store, &device, &written, path, Slot::A, None).is_err(), "a changed vendor_boot is refused");
+     }
+ 
+     #[test]
+     fn the_installed_systems_saves_take_turns() {
+         assert_eq!(Store::next_save(None), 0);
+-        assert_eq!(Store::next_save(Some(&Saved { entry: 0, boot: String::new(), init_boot: String::new() })), 1);
+-        assert_eq!(Store::next_save(Some(&Saved { entry: 1, boot: String::new(), init_boot: String::new() })), 0);
++        assert_eq!(Store::next_save(Some(&Saved { entry: 0, boot: String::new(), init_boot: String::new(), vendor_boot: String::new() })), 1);
++        assert_eq!(Store::next_save(Some(&Saved { entry: 1, boot: String::new(), init_boot: String::new(), vendor_boot: String::new() })), 0);
+     }
+ }
+diff --git a/crates/skyward-systems/src/switch.rs b/crates/skyward-systems/src/switch.rs
+index ad7e16d..a58eafd 100644
+--- a/crates/skyward-systems/src/switch.rs
++++ b/crates/skyward-systems/src/switch.rs
+@@ -200,7 +200,7 @@ mod tests {
+         let path = dir.path().to_path_buf();
+         let (store, device) = bench(&path);
+         let init_boot = crate::boot::init_boot(&template(b"stock"), b"old program", &start()).unwrap();
+-        let set = put(&store, &device, OTHER, &mut &[0x5au8; 8192][..], 8192, &init_boot).unwrap();
++        let set = put(&store, &device, OTHER, &mut &[0x5au8; 8192][..], 8192, &init_boot, &[]).unwrap();
+         let state = State {
+             store: Some(store),
+             system: Some(System {
+@@ -354,4 +354,60 @@ mod tests {
+         assert_eq!(b.read("boot_a"), vec![0x5a; 8192], "nothing written from a save that does not check");
+         assert!(State::load(&b.state).unwrap().switching.is_some(), "the switch waits to be finished");
+     }
++
++    #[test]
++    fn a_system_with_its_own_vendor_boot_switches_it_with_the_boot_set() {
++        let dir = tempfile::tempdir().unwrap();
++        let path = dir.path().to_path_buf();
++        let store = crate::state::Store {
++            area: crate::state::tests::area("/data/skyward/systems/store", crate::state::Store::size_for(8192, 16384, 24576)),
++            boot: 8192,
++            init_boot: 16384,
++            vendor_boot: 24576,
++        };
++        let device = path.join("store");
++        std::fs::write(&device, vec![0u8; store.area.size as usize]).unwrap();
++        for (name, len, fill) in [
++            ("boot_a", 8192, 0xa1), ("init_boot_a", 16384, 0xa2), ("vendor_boot_a", 24576, 0xa3),
++            ("boot_b", 8192, 0xb1), ("init_boot_b", 16384, 0xb2), ("vendor_boot_b", 24576, 0xb3),
++        ] {
++            std::fs::write(path.join(name), vec![fill; len]).unwrap();
++        }
++        let own = boot::init_boot(&template(b"stock"), b"program", &start()).unwrap();
++        let set = store::put(&store, &device, store::OTHER, &mut &[0x5au8; 8192][..], 8192, &own, &[0x5cu8; 24576]).unwrap();
++        let state = State {
++            store: Some(store.clone()),
++            system: Some(crate::state::System {
++                id: "test".into(),
++                name: "Test".into(),
++                version: "1".into(),
++                filesystem: "ext4".into(),
++                init: "/sbin/init".into(),
++                root: crate::state::tests::area("/data/skyward/systems/test", 1 << 20),
++                set,
++                own_ramdisk: None,
++                vendor_boot: "installed hash".into(),
++                dtbo: "dtbo hash".into(),
++            }),
++            ..State::default()
++        };
++        let state_path = path.join("systems.toml");
++        state.save(&state_path).unwrap();
++        let program = path.join("system-init");
++        std::fs::write(&program, b"program").unwrap();
++        let places = Places { state: &state_path, by_name: &path, store: &device, program: &program };
++
++        switch(&places, Slot::A, Who::Other).unwrap();
++        assert_eq!((std::fs::read(path.join("boot_a")).unwrap(), std::fs::read(path.join("vendor_boot_a")).unwrap()), (vec![0x5a; 8192], vec![0x5c; 24576]));
++        let s = State::load(&state_path).unwrap();
++        use sha2::{Digest, Sha256};
++        let installed_vendor = hex::encode(Sha256::digest([0xa3u8; 24576]));
++        let other_vendor = hex::encode(Sha256::digest([0x5cu8; 24576]));
++        assert_eq!(s.saved.as_ref().unwrap().vendor_boot, installed_vendor, "the installed system's vendor_boot was saved");
++        assert_eq!(s.written.as_ref().unwrap().vendor_boot, other_vendor, "the other system's vendor_boot was written");
++        assert_eq!(store::held(&store, &path, Slot::A).unwrap().vendor_boot, other_vendor);
++
++        switch(&places, Slot::A, Who::Installed).unwrap();
++        assert_eq!((std::fs::read(path.join("boot_a")).unwrap(), std::fs::read(path.join("vendor_boot_a")).unwrap()), (vec![0xa1; 8192], vec![0xa3; 24576]));
++    }
+ }

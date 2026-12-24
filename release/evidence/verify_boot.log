@@ -1,0 +1,54 @@
+ok   setup boot image: header v2 with kernel
+ok   setup kernel SHA-256 is ff04c30d…: ff04c30d0612921b7e588c7cfcd9ab80f10223b52780b5b43ff06ea19ae018f8
+ok   vendor_boot: header parsed: {'type': 'vendor_boot', 'version': 4, 'page_size': 4096, 'vendor_ramdisk_size': 33894965, 'dtb_size': 273471, 'bootconfig_size': 0}
+ok   vendor_boot: size 100663296 == 100663296
+ok   vendor_boot: AVB footer at partition end: 4156426600000001
+ok   mainline DTB SHA-256 is 589c5370…: 589c53702c3e15bef08a018f46ac177aa5f84331dab1a917c2d285a52f7c4668
+ok   vendor_boot carries the mainline DTB: 273471
+ok   vendor_boot early ramdisk present: 59040768
+ok   vendor early ramdisk carries lib/firmware/qcom/sm8750/gen80000_zap.mbn
+ok   vendor early ramdisk carries lib/firmware/qcom/sm8750/erhai/adsp.mdt
+ok   vendor early ramdisk carries lib/firmware/ath12k/WCN7860/hw2.0/amss.bin
+ok   boot.img: header parsed: {'type': 'boot', 'version': 4, 'kernel_size': 66433536, 'ramdisk_size': 0, 'cmdline': 'rdinit=/init panic=15 erhai.boot=mainline-dev mem_sleep_default=s2idle erhai.watchdog=600 erhai.root=PARTLABEL=linux_rootfs loglevel=4'}
+ok   boot.img: size 100663296 == 100663296
+ok   boot.img: AVB footer at partition end: 4156426600000001
+ok   boot.img kernel is byte-identical to setup kernel: ff04c30d0612921b7e588c7cfcd9ab80f10223b52780b5b43ff06ea19ae018f8
+ok   boot.img is v4 kernel-only (ramdisk 0)
+ok   boot.img cmdline has rdinit=/init: rdinit=/init panic=15 erhai.boot=mainline-dev mem_sleep_default=s2idle erhai.watchdog=600 erhai.root=PARTLABEL=linux_rootfs loglevel=4
+ok   boot.img has no ramdisk / is unchanged from Ubuntu triplet
+ok   init_boot.img: header parsed: {'type': 'boot', 'version': 4, 'kernel_size': 0, 'ramdisk_size': 3667802, 'cmdline': ''}
+ok   init_boot is v4 ramdisk-only
+ok   init_boot ramdisk starts with Android legacy LZ4: 02214c18
+ok   init ramdisk has 070701
+ok   init ramdisk has init
+ok   init ramdisk has bin/busybox
+ok   init ramdisk has skyward
+ok   initramfs init calls /skyward/map
+ok   initramfs init mounts ext4 and switches root
+ok   init_boot-with-skyward: header parsed: {'type': 'boot', 'version': 4, 'kernel_size': 0, 'ramdisk_size': 4415261, 'cmdline': ''}
+ok   Skyward-wrapped init_boot fits 8 MiB partition: 4419584
+ok   Skyward-wrapped init_boot is v4
+ok   Skyward-wrapped ramdisk contains map/start
+ok   Skyward recovery image: header parsed: {'type': 'boot', 'version': 4, 'kernel_size': 0, 'ramdisk_size': 81853286, 'cmdline': 'androidboot.selinux=permissive'}
+ok   Skyward recovery image: size 104857600 == 104857600
+ok   Skyward recovery image: AVB footer at partition end: 4156426600000001
+ok   recovery is v4 ramdisk-only
+ok   recovery cmdline permissive: androidboot.selinux=permissive
+ok   recovery ramdisk round-trips to raw/ramdisk.cpio: f2754ff6103c912820b6eb87f1f7a000b492c34604365d57505c43ec2cb8596a
+ok   recovery binary is the rebuilt, LOS24-patched Skyward: 700443d4d56e36b3f02749054a1ff956d71d81ab11ad1acc55207d852dd77c56
+ok   recovery binary carries /skyward/fstab.default
+ok   recovery binary carries /skyward/no.fstab.x
+ok   recovery binary carries ro.boot.product.vendor.skx
+ok   recovery binary carries vendor_boot image
+ok   recovery binary carries another vendor_boot image
+ok   recovery binary no longer carries /vendor/etc/fstab.qcom
+ok   recovery binary no longer carries /odm/etc/fstab.qcom
+ok   recovery binary no longer carries ro.boot.product.vendor.sku
+ok   recovery ramdisk has skyward/device.toml
+ok   recovery ramdisk has skyward/system-init
+ok   recovery ramdisk has skyward/fstab.default
+ok   recovery ramdisk has skyward/lib/libbinder_ndk.so
+ok   recovery ramdisk has skyward/lib/libbinder_ndx.so
+ok   mainline DTB __symbols__ covers all LOS24 dtbo fixups: 205 LOS fixups, 2340 mainline symbols, missing []
+
+52/52 checks passed, 0 failed

@@ -1,0 +1,277 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# skyward-to-android-via-recovery -- ask Skyward recovery to switch the erhai
+# tablet back to its installed Android system, by leaving a bootloader
+# control block in misc and rebooting.
+#
+# The request is exactly what Skyward's README documents for a running
+# system: command "boot-recovery" in the BCB command field (offset 0) and
+# "recovery\n--switch_system=installed\n" in the recovery message field
+# (offset 64), inside the 2048-byte bootloader message at the start of misc.
+# Status, stage and reserved bytes are preserved, and nothing past byte 2048
+# (the wipe package, memory-tagging message) is touched.
+#
+# CAVEAT: erhai's recovery boots the active slot's kernel with the recovery
+# ramdisk. While Debian occupies the slot that means the mainline kernel and
+# Skyward's ramdisk, which may not start reliably. This path therefore only
+# works if the bootloader enters recovery and Skyward can run under the
+# current kernel. The reliable return path from Debian is skyward-to-android,
+# which restores the Android boot set directly.
+
+set -u
+
+PROG=skyward-to-android-via-recovery
+
+case $0 in
+	*/*) _self=$0 ;;
+	*) _self=$(command -v -- "$0" 2>/dev/null) || _self=$0 ;;
+esac
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$_self")" && pwd)
+unset _self
+for _lib in "$SCRIPT_DIR/skyward-switch-common.sh" /usr/sbin/skyward-switch-common.sh; do
+	if [ -r "$_lib" ]; then
+		. "$_lib"
+		break
+	fi
+done
+if [ -z "${SWITCH_COMMON_VERSION:-}" ]; then
+	printf '%s: error: cannot find skyward-switch-common.sh next to %s\n' "$PROG" "$SCRIPT_DIR" >&2
+	exit 1
+fi
+unset _lib
+
+DEV_DIR=
+LOG_FILE_OPT=
+DRY_RUN=0
+NO_REBOOT=0
+REBOOT_ARGUMENT=
+TMPWORK=
+MISC=
+BCB_MESSAGE='recovery
+--switch_system=installed
+'
+
+usage() {
+	cat <<'EOF'
+Usage: skyward-to-android-via-recovery [OPTIONS]
+
+Write a bootloader control block to misc requesting Skyward recovery switch
+to the installed Android system:
+  command  = "boot-recovery"                         (bytes 0..31)
+  recovery = "recovery\n--switch_system=installed\n" (bytes 64..831)
+The 2048-byte BCB is read back and verified, synced, and the tablet reboots.
+
+This path depends on the bootloader entering recovery and on Skyward
+recovery running under the kernel currently in the active slot. While
+Debian occupies the slot that is the mainline kernel, so it may not start;
+skyward-to-android (direct restore of the Android boot set) is the reliable
+return path. Use this script when Skyward recovery is known to start here.
+
+Options:
+  --dev-dir DIR        address misc as DIR/misc (plain file fixture); never
+                       touches real partitions, /metadata or the reboot path
+  --dry-run            read only: show the current and planned BCB; write
+                       nothing and do not reboot
+  --no-reboot          write and verify the BCB, then stop before rebooting
+  --reboot-argument A  optional: reboot with `systemctl reboot
+                       --reboot-argument=A` (default: plain `systemctl
+                       reboot`; the ABL reads the BCB). For example
+                       `--reboot-argument=recovery`.
+  --log-file PATH      log file (default: /var/log/skyward-switch.log when
+                       root and not --dev-dir; env SKYWARD_SWITCH_LOG)
+  -h, --help           show this help
+
+Exit codes:
+  0  success (including a requested --no-reboot / --dry-run)
+  1  usage or system setup error
+  3  preflight refused (misc missing/unreadable/too small); nothing written
+  4  BCB write or read-back verification failed
+  5  BCB is written and verified, but the reboot command failed
+EOF
+}
+
+cleanup() {
+	if [ -n "${TMPWORK:-}" ] && [ -d "$TMPWORK" ]; then
+		rm -rf "$TMPWORK"
+	fi
+	TMPWORK=
+}
+trap cleanup EXIT
+trap 'exit 130' HUP INT TERM
+
+while [ $# -gt 0 ]; do
+	case $1 in
+		--dev-dir)
+			[ $# -ge 2 ] && [ -n "$2" ] || fail 1 "--dev-dir needs a directory"
+			DEV_DIR=$2
+			shift
+			;;
+		--dev-dir=*)
+			DEV_DIR=${1#--dev-dir=}
+			[ -n "$DEV_DIR" ] || fail 1 "--dev-dir needs a directory"
+			;;
+		--dry-run)
+			DRY_RUN=1
+			NO_REBOOT=1
+			;;
+		--no-reboot) NO_REBOOT=1 ;;
+		--reboot-argument)
+			[ $# -ge 2 ] || fail 1 "--reboot-argument needs a value"
+			REBOOT_ARGUMENT=$2
+			shift
+			;;
+		--reboot-argument=*)
+			REBOOT_ARGUMENT=${1#--reboot-argument=}
+			;;
+		--log-file)
+			[ $# -ge 2 ] && [ -n "$2" ] || fail 1 "--log-file needs a path"
+			LOG_FILE_OPT=$2
+			shift
+			;;
+		--log-file=*)
+			LOG_FILE_OPT=${1#--log-file=}
+			[ -n "$LOG_FILE_OPT" ] || fail 1 "--log-file needs a path"
+			;;
+		-h | --help)
+			usage
+			exit 0
+			;;
+		--)
+			shift
+			break
+			;;
+		-*)
+			fail 1 "unknown option: $1 (see --help)"
+			;;
+		*)
+			fail 1 "unexpected argument: $1 (see --help)"
+			;;
+	esac
+	shift
+done
+[ $# -eq 0 ] || fail 1 "unexpected argument: $1 (see --help)"
+[ -z "$DEV_DIR" ] || [ -d "$DEV_DIR" ] || fail 1 "--dev-dir is not a directory: $DEV_DIR"
+[ -z "${SKYWARD_SWITCH_LOG:-}" ] || [ -n "$LOG_FILE_OPT" ] || LOG_FILE_OPT=$SKYWARD_SWITCH_LOG
+
+require_root_unless_dev_dir "use sudo skyward-to-android-via-recovery"
+log_init "$(log_file_default)"
+log "=== $PROG start (dry-run=$DRY_RUN no-reboot=$NO_REBOOT)"
+
+if [ "$DEV_DIR" = "" ] && [ "$DRY_RUN" = 0 ]; then
+	log "note: this path needs the bootloader to enter Skyward recovery and Skyward to run under the current kernel; if it cannot, use skyward-to-android instead"
+fi
+
+TMPWORK=$(mktemp -d "${TMPDIR:-/tmp}/skyward-to-android-via-recovery.XXXXXX") ||
+	fail 1 "cannot create a temporary directory"
+
+acquire_switch_lock
+
+# Resolve misc (plain fixture file under --dev-dir).
+if [ -n "$DEV_DIR" ]; then
+	MISC=$DEV_DIR/misc
+	[ -e "$MISC" ] || fail 3 "misc fixture not found: $MISC"
+else
+	misc_found=0
+	for misc_base in /dev/disk/by-partlabel /dev/block/by-name /dev/block/bootdevice/by-name; do
+		if [ -e "$misc_base/misc" ]; then
+			MISC=$(readlink -f "$misc_base/misc" 2>/dev/null) || MISC=$misc_base/misc
+			misc_found=1
+			break
+		fi
+	done
+	if [ "$misc_found" != 1 ]; then
+		for misc_uevent in /sys/class/block/*/uevent; do
+			[ -e "$misc_uevent" ] || continue
+			grep -qx 'PARTNAME=misc' "$misc_uevent" 2>/dev/null || continue
+			misc_dir=${misc_uevent%/uevent}
+			MISC=/dev/${misc_dir##*/}
+			misc_found=1
+			break
+		done
+	fi
+	[ "$misc_found" = 1 ] || fail 3 "misc partition not found (looked under /dev/disk/by-partlabel, /dev/block/by-name and /sys/class/block)"
+fi
+[ -r "$MISC" ] || fail 3 "misc is not readable: $MISC"
+
+MISC_SIZE=$(file_size "$MISC" 2>/dev/null || true)
+case $MISC_SIZE in
+	'' | *[!0-9]*) fail 3 "cannot determine the size of misc ($MISC)" ;;
+esac
+[ "$MISC_SIZE" -ge "$BCB_SIZE" ] ||
+	fail 3 "misc ($MISC) is $MISC_SIZE bytes, smaller than the $BCB_SIZE-byte bootloader control block; refusing"
+
+# Read the current 2048-byte bootloader message.
+dd if="$MISC" of="$TMPWORK/pre" bs="$BCB_SIZE" count=1 2>"$TMPWORK/dd.err" ||
+	fail 3 "cannot read the first $BCB_SIZE bytes of $MISC: $(cat "$TMPWORK/dd.err" 2>/dev/null)"
+[ "$(file_size "$TMPWORK/pre" 2>/dev/null)" = "$BCB_SIZE" ] ||
+	fail 3 "short read from $MISC: could not read $BCB_SIZE bytes"
+
+cur_cmd=$(bcb_field_display "$TMPWORK/pre" "$BCB_COMMAND_OFFSET" "$BCB_COMMAND_LEN")
+cur_msg=$(bcb_field_display "$TMPWORK/pre" "$BCB_RECOVERY_OFFSET" "$BCB_RECOVERY_LEN")
+cur_msg_oneline=$(printf '%s' "$cur_msg" | tr '\n' '|')
+log "current misc BCB: command='${cur_cmd:-<empty>}' recovery='${cur_msg_oneline:-<empty>}'"
+if [ -n "$cur_cmd" ] && [ "$cur_cmd" != boot-recovery ]; then
+	warn "misc already holds bootloader command '$cur_cmd'; this request replaces the command and recovery fields (status/stage/reserved preserved)"
+fi
+
+if ! bcb_build_expected "$TMPWORK/pre" "$TMPWORK/expected" boot-recovery "$BCB_MESSAGE"; then
+	fail 1 "could not build the 2048-byte bootloader message (fields do not fit or temporary write failed)"
+fi
+[ "$(file_size "$TMPWORK/expected" 2>/dev/null)" = "$BCB_SIZE" ] ||
+	fail 1 "internal error: expected BCB is not $BCB_SIZE bytes"
+
+already=0
+if cmp -s "$TMPWORK/pre" "$TMPWORK/expected"; then
+	already=1
+	log "misc already requests boot-recovery with --switch_system=installed; no write needed"
+else
+	log "planned BCB: command='boot-recovery' recovery='recovery|--switch_system=installed|' (2048-byte message, status/stage/reserved preserved)"
+fi
+
+if [ "$DRY_RUN" = 1 ]; then
+	if [ "$already" = 1 ]; then
+		log "dry-run: bootloader control block in $MISC is already set; nothing to write"
+	else
+		log "dry-run: would write the bootloader control block to $MISC (bytes 0..31 and 64..831; status/stage/reserved preserved)"
+	fi
+	log "dry-run: misc was not written; no reboot"
+	log "=== $PROG done (dry-run)"
+	exit 0
+fi
+
+if [ "$already" != 1 ]; then
+	log "writing bootloader control block to $MISC"
+	if ! dd if="$TMPWORK/expected" of="$MISC" bs="$BCB_SIZE" count=1 \
+		conv=notrunc,fsync 2>"$TMPWORK/dd.err"; then
+		fail 4 "writing the bootloader control block to $MISC failed: $(cat "$TMPWORK/dd.err" 2>/dev/null)"
+	fi
+	sync 2>/dev/null || true
+
+	# Read the 2048 bytes back and compare with the exact expected message:
+	# command, padded zeros, preserved status/stage/reserved, and the recovery
+	# message all at their defined offsets.
+	if ! dd if="$MISC" of="$TMPWORK/after" bs="$BCB_SIZE" count=1 2>"$TMPWORK/dd.err"; then
+		fail 4 "cannot read back the bootloader control block from $MISC: $(cat "$TMPWORK/dd.err" 2>/dev/null)"
+	fi
+	if [ "$(file_size "$TMPWORK/after" 2>/dev/null)" != "$BCB_SIZE" ] ||
+		! cmp -s "$TMPWORK/expected" "$TMPWORK/after"; then
+		after_cmd=$(bcb_field_display "$TMPWORK/after" "$BCB_COMMAND_OFFSET" "$BCB_COMMAND_LEN")
+		after_msg=$(bcb_field_display "$TMPWORK/after" "$BCB_RECOVERY_OFFSET" "$BCB_RECOVERY_LEN" | tr '\n' '|')
+		fail 4 "BCB read-back verification failed for $MISC: command='${after_cmd:-<empty>}' recovery='${after_msg:-<empty>}', expected command='boot-recovery' recovery='recovery|--switch_system=installed|'. Do not reboot; retry or use fastboot."
+	fi
+	log "wrote and verified bootloader control block in $MISC: command='boot-recovery', recovery message='recovery\\n--switch_system=installed\\n' (2048-byte BCB; status/stage/reserved preserved)"
+else
+	log "bootloader control block in $MISC already set and verified"
+fi
+
+if [ "$NO_REBOOT" = 1 ]; then
+	log "not rebooting (--no-reboot); misc now requests boot-recovery --switch_system=installed"
+	log "=== $PROG done (no-reboot)"
+	exit 0
+fi
+
+reboot_now "into recovery to let Skyward switch to installed" ||
+	fail 5 "the BCB is written and verified, but the reboot command failed; reboot into recovery manually (Skyward will read the request from misc), or use skyward-to-android"
+log "=== $PROG done"
+exit 0

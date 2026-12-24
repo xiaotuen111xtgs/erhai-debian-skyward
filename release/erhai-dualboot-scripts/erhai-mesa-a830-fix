@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
+"""Patch Debian Mesa 26.1.6's freedreno GPU-ID table for Adreno 830 on erhai.
+
+Kernel/msm reports the A830 chip id as 0xE844050001 (speedbin 0xE8 in the
+high 32 bits, core id 0x44050001). Mesa 26.1.6 has only:
+    0xffff44050000  (no-speedbin wildcard for ...0000)
+    0x44050001      (KGSL, no speedbin)
+so DRM's 0xE844050001 is not found, and both GL (libgallium) and Vulkan
+(libvulkan_freedreno) fall back to llvmpipe / report VK_ERROR_INCOMPATIBLE_DRIVER.
+Mesa 26.3 added the missing wildcard 0xffff44050001. This tool performs the
+equivalent 8-byte table fix in Debian's already-installed Mesa 26.1.6 binaries
+(replacing the single 0xffff44050000 entry with 0xffff44050001), with backups
+and a --revert path.
+
+Usage (as root):
+    sudo erhai-mesa-a830-fix            # patch + back up originals
+    sudo erhai-mesa-a830-fix --check    # report only
+    sudo erhai-mesa-a830-fix --revert   # restore originals
+    sudo erhai-mesa-a830-fix --root DIR # operate on a tree copy (tests)
+After patching, reboot (or restart GDM) and check:
+    glxinfo -B        # renderer should say Adreno (TM) 830, not llvmpipe
+    eglinfo | grep -i 'driver name'
+    vulkaninfo --summary
+"""
+import argparse, hashlib, os, shutil, sys
+from pathlib import Path
+
+OLD = bytes.fromhex('00000544ffff0000')  # 0xffff44050000 little-endian
+NEW = bytes.fromhex('01000544ffff0000')  # 0xffff44050001 little-endian
+BACKUP = Path('var/lib/erhai/mesa-a830-backup')
+
+def sha(b):
+    return hashlib.sha256(b).hexdigest()
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--root', default='/', help='root filesystem (default /)')
+    ap.add_argument('--check', action='store_true')
+    ap.add_argument('--revert', action='store_true')
+    a = ap.parse_args()
+    root = Path(a.root).resolve()
+    if os.geteuid() != 0 and root == Path('/'):
+        sys.exit('erhai-mesa-a830-fix: must run as root (sudo)')
+    libdir = root / 'usr/lib/aarch64-linux-gnu'
+    files = [libdir / 'libvulkan_freedreno.so']
+    gallium = sorted(libdir.glob('libgallium-*.so'))
+    if len(gallium) != 1:
+        sys.exit(f'erhai-mesa-a830-fix: expected one libgallium-*.so in {libdir}, found {[p.name for p in gallium]}')
+    files.append(gallium[0])
+    backup_dir = root / BACKUP
+    changed = 0
+    for p in files:
+        if not p.is_file():
+            sys.exit(f'erhai-mesa-a830-fix: missing {p}')
+        data = p.read_bytes()
+        old_n, new_n = data.count(OLD), data.count(NEW)
+        print(f'{p}: size={len(data)} old=0xffff44050000 x{old_n} new=0xffff44050001 x{new_n}')
+        if a.check:
+            if old_n == 0 and new_n == 1:
+                print('  already patched')
+            elif old_n == 1 and new_n == 0:
+                print('  NEEDS PATCH (Mesa 26.1.6 A830 wildcard missing)')
+            else:
+                print('  UNEXPECTED table layout; refusing')
+            continue
+        if a.revert:
+            b = backup_dir / p.name
+            if not b.is_file():
+                sys.exit(f'erhai-mesa-a830-fix: no backup {b}')
+            bd = b.read_bytes()
+            if bd.count(OLD) != 1:
+                sys.exit(f'erhai-mesa-a830-fix: backup {b} is not the original 26.1.6 file')
+            shutil.copyfile(b, p)
+            print(f'  restored {p} from {b} sha256={sha(bd)}')
+            changed += 1
+            continue
+        if new_n == 1 and old_n == 0:
+            print('  already patched; nothing to do')
+            continue
+        if old_n != 1 or new_n != 0:
+            sys.exit(f'erhai-mesa-a830-fix: {p} does not have exactly one 0xffff44050000 entry (old={old_n}, new={new_n}); not Debian Mesa 26.1.6 or already modified; refusing')
+        backup_dir.mkdir(parents=True, exist_ok=True)
+        os.chmod(backup_dir, 0o700)
+        b = backup_dir / p.name
+        if not b.exists():
+            shutil.copy2(p, b)
+            print(f'  backup {b} sha256={sha(data)}')
+        off = data.find(OLD)
+        patched = data[:off] + NEW + data[off+len(OLD):]
+        if patched.count(OLD) != 0 or patched.count(NEW) != 1 or len(patched) != len(data):
+            sys.exit(f'erhai-mesa-a830-fix: internal patch check failed for {p}')
+        tmp = p.with_name(p.name + '.a830.tmp')
+        tmp.write_bytes(patched)
+        shutil.copymode(p, tmp)
+        if p.stat().st_uid == 0:
+            os.chown(tmp, 0, 0)
+        os.replace(tmp, p)
+        print(f'  patched at offset {off}; sha256={sha(patched)}')
+        changed += 1
+    if a.check:
+        return
+    if a.revert:
+        print(f'reverted {changed} file(s); reboot to use the original Mesa')
+        return
+    if changed:
+        print(f'patched {changed} file(s). Reboot (or restart GDM) before testing:')
+        print('  glxinfo -B; eglinfo | grep -i "driver name"; vulkaninfo --summary')
+        print(f'originals kept under {backup_dir}; revert with: sudo erhai-mesa-a830-fix --revert')
+    else:
+        print('nothing changed (already patched)')
+
+if __name__ == '__main__':
+    main()

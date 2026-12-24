@@ -1,0 +1,17 @@
+# Grow the ext4 root filesystem to fill the Skyward area chosen at install.
+# Skyward writes rootfs.img into an area that may be larger than the image;
+# online resize2fs grows the filesystem to the area on first boot. The helper
+# reads the root block device from /proc/mounts, so it works whether it appears
+# as /dev/skyward-root, /dev/dm-0 or /dev/mapper/....
+[Unit]
+Description=Grow the Debian root filesystem to fill its Skyward area
+After=local-fs.target
+Before=multi-user.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/erhai-growroot
+
+[Install]
+WantedBy=multi-user.target

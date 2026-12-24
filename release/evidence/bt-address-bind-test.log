@@ -1,0 +1,11 @@
+=== Debian 13 Python 3.13 (rootfs) ===
+python: 3.13.5
+mgmt configured: [0]
+mgmt unconfigured: []
+Management bind: OK
+=== Ubuntu 26.04 Python 3.14 (port) ===
+python: 3.14.4
+mgmt configured: [0]
+mgmt unconfigured: []
+Management bind: OK
+OK: management socket binds on both Python versions

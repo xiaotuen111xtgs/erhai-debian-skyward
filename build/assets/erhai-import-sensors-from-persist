@@ -1,0 +1,70 @@
+#!/bin/sh
+# One-time import of this tablet's per-unit sensor registry from the Android
+# persist partition, used by erhai-sensors-rpcd when the sensor domain first
+# attaches. Reading a copy is safe: persist is mounted read-only and left as is.
+#
+# Debian-specific robustness:
+#   * accept /dev/disk/by-partlabel/persist or /dev/block/by-name/persist;
+#   * tolerate the race where erhai-sensors-rpcd already attached (--force
+#     imports the files for the next boot instead of failing forever);
+#   * try the usual Android persist sub-paths;
+#   * write a diagnostic log to /run/erhai-sensors-persist.log (also on stderr
+#     so journalctl -u erhai-sensors-import-persist.service has it).
+set -u
+PERSIST=${ERHAI_PERSIST:-}
+if [ -z "$PERSIST" ]; then
+	for p in /dev/disk/by-partlabel/persist /dev/block/by-name/persist; do
+		[ -e "$p" ] && { PERSIST=$p; break; }
+	done
+fi
+SENSORS_DIR=/var/lib/erhai/sensors/persist/registry
+LOG=/run/erhai-sensors-persist.log
+MNT=/run/erhai-sensors-persist
+mkdir -p /run 2>/dev/null || true
+: > "$LOG" 2>/dev/null || true
+log() { printf 'erhai-import-sensors: %s\n' "$*" >&2; printf '%s %s\n' "$(date -Is 2>/dev/null || date)" "$*" >>"$LOG" 2>/dev/null || true; }
+
+if [ -z "${PERSIST:-}" ] || [ ! -e "$PERSIST" ]; then
+	log "no persist partition found (tried by-partlabel/by-name)"
+	exit 0
+fi
+if [ -d "$SENSORS_DIR" ] && [ -n "$(ls -A "$SENSORS_DIR" 2>/dev/null)" ]; then
+	log "registry already imported at $SENSORS_DIR; nothing to do"
+	exit 0
+fi
+log "persist candidate: $PERSIST"
+mkdir -p "$MNT" || { log "cannot create $MNT"; exit 1; }
+MOUNTED=0
+for fs in ext4 f2fs; do
+	if mount -t "$fs" -o ro "$PERSIST" "$MNT" 2>>"$LOG"; then MOUNTED=1; log "mounted $PERSIST as $fs"; break; fi
+done
+if [ "$MOUNTED" != 1 ]; then
+	log "could not mount $PERSIST read-only as ext4 or f2fs"
+	rmdir "$MNT" 2>/dev/null || true
+	exit 1
+fi
+SRC=
+for d in "$MNT/sensors" "$MNT/mnt/vendor/persist/sensors" "$MNT/persist/sensors"; do
+	if [ -d "$d" ]; then SRC=$d; break; fi
+done
+if [ -z "$SRC" ]; then
+	log "mounted persist but found no sensors directory (expected sensors/ or mnt/vendor/persist/sensors/)"
+	ls -la "$MNT" >>"$LOG" 2>&1 || true
+	umount "$MNT" 2>/dev/null || umount -l "$MNT" 2>/dev/null || true
+	rmdir "$MNT" 2>/dev/null || true
+	exit 0
+fi
+RC=0
+if [ -d /sys/devices/soc0 ]; then
+	/usr/sbin/erhai-sensors-import-registry --force --socinfo /sys/devices/soc0 "$SRC" >>"$LOG" 2>&1 || RC=$?
+else
+	/usr/sbin/erhai-sensors-import-registry --force "$SRC" >>"$LOG" 2>&1 || RC=$?
+fi
+if [ "$RC" != 0 ]; then
+	log "erhai-sensors-import-registry failed rc=$RC; see $LOG"
+else
+	log "import completed; registry takes effect at the next boot"
+fi
+umount "$MNT" 2>/dev/null || umount -l "$MNT" 2>/dev/null || true
+rmdir "$MNT" 2>/dev/null || true
+exit "$RC"

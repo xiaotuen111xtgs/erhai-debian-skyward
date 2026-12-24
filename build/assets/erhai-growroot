@@ -1,0 +1,9 @@
+#!/bin/sh
+# Grow the mounted ext4 root to the size of the Skyward area (or partition).
+set -u
+dev=$(awk '$2 == "/" { print $1; exit }' /proc/mounts)
+case "$dev" in
+	/dev/*) ;;
+	*) exit 0 ;;
+esac
+/usr/sbin/resize2fs "$dev" >/run/erhai-growroot.log 2>&1 || true

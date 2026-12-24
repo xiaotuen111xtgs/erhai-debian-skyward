@@ -1,0 +1,261 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
+"""Compare erhai-hw-diag facts with the Ubuntu port's support matrix.
+
+    erhai-compat-report [--facts JSON] [--matrix JSON] [--out-dir DIR]
+                        [--fail-on-incompatible]
+
+Reads facts.json produced by erhai-hw-diag and /usr/share/erhai-dualboot/
+compat/matrix.json, classifies each feature as:
+    FAIL / PARTIAL / EXPECTED-PARTIAL  -> generic gap worth porting/fixing
+    MANUAL                             -> needs a physical/user test
+    OK                                 -> auto evidence present
+    UBUNTU-ONLY                        -> not a parity target
+    EXPECTED-LIMIT                     -> Ubuntu also marks unsupported/limited
+    OPTIONAL                           -> optional port (Waydroid)
+Writes report.md and report.json next to facts (or --out-dir) and prints a
+short summary. Exit 0 unless --fail-on-incompatible and a generic FAIL exists.
+"""
+import argparse
+import json
+import os
+import sys
+from pathlib import Path
+
+DEFAULT_FACTS = Path('/home/erhai/erhai-hw-diag/facts.json')
+CANDIDATE_MATRICES = [
+    Path('/usr/share/erhai-dualboot/compat/matrix.json'),
+    Path(__file__).resolve().parent / 'compat' / 'matrix.json',
+    Path(__file__).resolve().parent.parent / 'compat' / 'matrix.json',
+    Path(__file__).resolve().parent.parent / 'share' / 'erhai-dualboot' / 'compat' / 'matrix.json',
+]
+
+def find_matrix(explicit, facts_path=None):
+    if explicit:
+        p = Path(explicit)
+        if not p.exists():
+            sys.exit(f'erhai-compat-report: matrix not found: {p}')
+        return p
+    candidates = list(CANDIDATE_MATRICES)
+    if facts_path:
+        candidates = [Path(facts_path).parent / 'matrix.json'] + candidates
+    for p in candidates:
+        if p.exists():
+            return p
+    sys.exit('erhai-compat-report: no matrix.json found; pass --matrix or install /usr/share/erhai-dualboot/compat/matrix.json')
+
+def esc(text, limit=220):
+    s = str(text).replace('|', '\\|').replace('\n', ' ')
+    return s if len(s) <= limit else s[:limit - 1] + '…'
+
+def short(text, limit=150):
+    s = str(text).replace('\n', ' ')
+    return s if len(s) <= limit else s[:limit - 1] + '…'
+
+def classify(feat, fact):
+    exp = feat.get('expected', 'ok')
+    port = feat.get('portability', 'generic')
+    obs = fact.get('status', 'unknown') if fact else 'unknown'
+    manual = bool(feat.get('manual'))
+    if port == 'expected-unsupported':
+        return 'EXPECTED-LIMIT'
+    if port == 'ubuntu-only':
+        return 'UBUNTU-ONLY'
+    if port == 'optional':
+        return 'OPTIONAL'
+    if obs == 'unknown':
+        return 'MANUAL'
+    if exp == 'ok':
+        if obs == 'ok':
+            return 'OK'
+        if obs == 'partial':
+            return 'PARTIAL'
+        return 'FAIL'
+    if exp == 'partial':
+        if obs == 'ok':
+            return 'OK'
+        if obs == 'partial':
+            return 'EXPECTED-PARTIAL'
+        return 'PARTIAL'
+    # unexpected matrix combination
+    return 'MANUAL'
+
+VERDICT_TEXT = {
+    'FAIL': '❌ 缺失/不可用（generic 差距）',
+    'PARTIAL': '⚠️ 部分可用（generic 差距）',
+    'EXPECTED-PARTIAL': '🟡 部分可用（Ubuntu 同）',
+    'MANUAL': '❓ 需人工/物理测试',
+    'OK': '✅ 自动证据通过',
+    'UBUNTU-ONLY': '🚫 Ubuntu-only（不移植）',
+    'EXPECTED-LIMIT': '🚫 预期限制（Ubuntu 也不支持）',
+    'OPTIONAL': '⚪ 可选移植',
+}
+
+def load(facts_path, matrix_path):
+    facts = json.loads(Path(facts_path).read_text())
+    matrix = json.loads(Path(matrix_path).read_text())
+    ff = facts.get('features', {})
+    entries = []
+    for feat in matrix.get('features', []):
+        fid = feat['id']
+        fact = ff.get(fid) or {}
+        verdict = classify(feat, fact)
+        entries.append({
+            'id': fid,
+            'category': feat.get('category', ''),
+            'title': feat.get('title', fid),
+            'component': feat.get('component', ''),
+            'expected': feat.get('expected', ''),
+            'portability': feat.get('portability', 'generic'),
+            'manual': bool(feat.get('manual')),
+            'ubuntu_ref': feat.get('ubuntu', ''),
+            'suggest': feat.get('suggest', ''),
+            'observed': fact.get('status', 'unknown'),
+            'confidence': fact.get('confidence', ''),
+            'verdict': verdict,
+            'evidence': fact.get('evidence', []),
+            'missing': fact.get('missing', []),
+            'details': fact.get('details', {}),
+        })
+    counts = {}
+    for e in entries:
+        counts[e['verdict']] = counts.get(e['verdict'], 0) + 1
+    return facts, matrix, entries, counts
+
+def build_report(facts, matrix, entries, counts, facts_path, matrix_path):
+    lines = []
+    A = lines.append
+    host = facts.get('baseline', {})
+    model = host.get('model', '').strip() or 'unknown model'
+    A('# erhai Debian vs Ubuntu port — compatibility report')
+    A('')
+    A(f'- collected: `{facts.get("collected_at", "?")}`')
+    A(f'- host: {model} / {host.get("hostname", "?")} — {host.get("os_release", "").splitlines()[0] if host.get("os_release") else "?"}')
+    A(f'- kernel: `{short(host.get("uname", "?"), 120)}`')
+    A(f'- erhai hardware: {"yes" if host.get("erhai_hardware") else "NO (not an erhai tablet?)"}; root: {facts.get("root")}; quick: {facts.get("quick")}')
+    A(f'- matrix: `{matrix_path}` — {matrix.get("source", "")}')
+    A(f'- facts: `{facts_path}`')
+    A('')
+    A('## Summary')
+    A('')
+    A('| verdict | count | meaning |')
+    A('|---|---:|---|')
+    order = ['FAIL', 'PARTIAL', 'EXPECTED-PARTIAL', 'MANUAL', 'OK', 'UBUNTU-ONLY', 'EXPECTED-LIMIT', 'OPTIONAL']
+    for v in order:
+        if counts.get(v):
+            A(f'| {VERDICT_TEXT[v]} | {counts[v]} | `{v}` |')
+    A('')
+    generic_gaps = counts.get('FAIL', 0) + counts.get('PARTIAL', 0)
+    A(f'**Generic gaps to look at: {generic_gaps}** (FAIL {counts.get("FAIL", 0)}, PARTIAL {counts.get("PARTIAL", 0)}); '
+      f'manual checks {counts.get("MANUAL", 0)}; auto-OK {counts.get("OK", 0)}; '
+      f'Ubuntu-only {counts.get("UBUNTU-ONLY", 0)}; expected limits {counts.get("EXPECTED-LIMIT", 0)}.')
+    A('')
+    A('> 说明：`OK` 只表示自动探测到了所需内核/固件/用户态组件，不等于功能已人工验证；'
+      '标了 manual 的条目仍需按表测试。`PARTIAL` 是 generic 功能在 Debian 缺一项或多项，优先移植；'
+      '`EXPECTED-PARTIAL` 是 Ubuntu 自己也只有部分支持（如摄像头 AWB/扬声器 DSP 保护）。')
+    A('')
+
+    def section(title, verdicts, intro=None):
+        rows = [e for e in entries if e['verdict'] in verdicts]
+        A(f'## {title} ({len(rows)})')
+        A('')
+        if intro:
+            A(intro)
+            A('')
+        if not rows:
+            A('_无_')
+            A('')
+            return
+        A('| id | 功能 | Ubuntu | Debian 自动证据 | 缺什么 / 建议 |')
+        A('|---|---|---|---|---|')
+        for e in rows:
+            obs = f"`{e['observed']}`" + (f" ({e['confidence']})" if e['confidence'] else '')
+            ev = '<br>'.join(esc(x) for x in e['evidence'][:3])
+            miss = '<br>'.join(esc(x) for x in e['missing'][:4])
+            sug = esc(e['suggest'], 260)
+            act = (miss + ('<br>' if miss else '') + sug).strip()
+            A(f"| `{e['id']}` | {esc(e['title'])} | {e['expected']} / {e['portability']} | {obs}<br>{ev} | {act} |")
+        A('')
+
+    section('需要移植/修复的 generic 差距（FAIL / PARTIAL）', {'FAIL', 'PARTIAL'},
+            '这两类是真正需要对照 Ubuntu port 补齐的项；先看 `missing`，再看 `suggest` 和 `ubuntu_ref`。')
+    section('需人工/物理测试（自动探测无法下结论）', {'MANUAL'},
+            '按键、触控、笔、合盖、充电、休眠、外接显示、录音/播放/拍照等必须人工验证；表内 `observed` 是自动基线，不代表已通过。')
+    section('自动证据通过（仍需留意 manual 项）', {'OK'})
+    section('部分可用但 Ubuntu 也如此（预期限制内）', {'EXPECTED-PARTIAL'})
+    section('Ubuntu-only：不纳入 parity', {'UBUNTU-ONLY'},
+            '项目专属/Ubuntu 打包功能，不从 Ubuntu rootfs 搬迁。Debian 可用等价替代（如 gnome-system-monitor 代替 Resources）。')
+    section('Ubuntu 也不支持：预期限制', {'EXPECTED-LIMIT'})
+    section('可选移植（非硬件 parity 必需）', {'OPTIONAL'})
+
+    A('## 全部条目')
+    A('')
+    A('| id | 功能 | Ubuntu 期望 | Debian | 判定 | 人工 | 证据/缺项 |')
+    A('|---|---|---|---|---|---|---|')
+    for e in entries:
+        ev = '; '.join(short(x, 110) for x in e['evidence'][:2])
+        ms = '; '.join(short(x, 90) for x in e['missing'][:2])
+        note = ' / '.join(x for x in [ev, ('MISSING: ' + ms) if ms else ''] if x)
+        A(f"| `{e['id']}` | {esc(e['title'], 40)} | {e['expected']} | {e['observed']} | {e['verdict']} | {'yes' if e['manual'] else ''} | {esc(note, 240)} |")
+    A('')
+    A('## 下一步')
+    A('')
+    for e in entries:
+        if e['verdict'] in ('FAIL', 'PARTIAL'):
+            A(f"- **{e['title']}** (`{e['id']}`): " + ('; '.join(e['missing']) or '见证据') + f" — {e['suggest']}")
+    if not any(e['verdict'] in ('FAIL', 'PARTIAL') for e in entries):
+        A('- 没有自动探测到的 generic FAIL/PARTIAL；请人工完成 MANUAL 项，并把报告发回对照。')
+    A('')
+    A('## 排障命令')
+    A('')
+    A('```sh')
+    A('sudo erhai-hw-diag              # 重新采集（full，含 GPU/BT diag）')
+    A('sudo erhai-hw-diag --quick      # 快速采集')
+    A('erhai-compat-report --facts /home/erhai/erhai-hw-diag/facts.json')
+    A('sudo erhai-gpu-diag; sudo erhai-bt-diag')
+    A('```')
+    A('')
+    return '\n'.join(lines) + '\n'
+
+def main():
+    ap = argparse.ArgumentParser(description='Compare erhai-hw-diag facts with the Ubuntu support matrix')
+    ap.add_argument('--facts', default=str(DEFAULT_FACTS))
+    ap.add_argument('--matrix', default=None)
+    ap.add_argument('--out-dir', default=None)
+    ap.add_argument('--fail-on-incompatible', action='store_true', help='exit 2 when generic FAIL exists')
+    ap.add_argument('--quiet', action='store_true')
+    ap.add_argument('--version', action='version', version='%(prog)s 1.0')
+    a = ap.parse_args()
+    facts_path = Path(a.facts)
+    if not facts_path.exists():
+        sys.exit(f'erhai-compat-report: facts not found: {facts_path}')
+    matrix_path = find_matrix(a.matrix, facts_path)
+    facts, matrix, entries, counts = load(facts_path, matrix_path)
+    outdir = Path(a.out_dir) if a.out_dir else facts_path.parent
+    outdir.mkdir(parents=True, exist_ok=True)
+    md = build_report(facts, matrix, entries, counts, facts_path, matrix_path)
+    report_md = outdir / 'report.md'
+    report_json = outdir / 'report.json'
+    report_md.write_text(md)
+    report_json.write_text(json.dumps({
+        'schema': 1,
+        'collected_at': facts.get('collected_at'),
+        'facts': str(facts_path),
+        'matrix': str(matrix_path),
+        'counts': counts,
+        'entries': entries,
+    }, ensure_ascii=False, indent=2) + '\n')
+    if not a.quiet:
+        print(f'erhai-compat-report: {outdir / "report.md"}')
+        print(f'erhai-compat-report: {outdir / "report.json"}')
+        print('  ' + '; '.join(f'{v}={counts.get(v, 0)}' for v in
+                              ['FAIL', 'PARTIAL', 'EXPECTED-PARTIAL', 'MANUAL', 'OK', 'UBUNTU-ONLY', 'EXPECTED-LIMIT', 'OPTIONAL']))
+        for e in entries:
+            if e['verdict'] in ('FAIL', 'PARTIAL'):
+                print(f"  {e['verdict']:8s} {e['id']:22s} {short('; '.join(e['missing']) or e['title'], 110)}")
+    if a.fail_on_incompatible and counts.get('FAIL', 0):
+        return 2
+    return 0
+
+if __name__ == '__main__':
+    sys.exit(main())

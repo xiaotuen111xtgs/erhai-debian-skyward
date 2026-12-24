@@ -1,0 +1,1030 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
+"""Collect erhai hardware/software compatibility evidence on Debian.
+
+Run as root:
+
+    sudo erhai-hw-diag [--out DIR] [--quick] [--matrix PATH] [--no-extra]
+
+Writes /home/erhai/erhai-hw-diag/ (facts.json, raw.log, report.md/json, gpu/bt
+diag logs) and /home/erhai/erhai-hw-diag.tar.gz. The probes are read-only
+(they never suspend, reboot, re-power, re-flash or reconfigure hardware); only
+files under the output directory are written. `erhai-compat-report` compares
+the captured facts with the Ubuntu port's support matrix and lists
+mismatches, manual checks, expected limitations and Ubuntu-only features.
+"""
+import argparse
+import glob
+import json
+import os
+import re
+import shutil
+import socket
+import struct
+import subprocess
+import sys
+import tarfile
+import time
+from pathlib import Path
+
+VERSION = '1.0'
+USER = 'erhai'
+UID = 1000
+DEFAULT_OUT = Path('/home/erhai/erhai-hw-diag')
+DEFAULT_MATRIX = Path('/usr/share/erhai-dualboot/compat/matrix.json')
+RAW_LIMIT = 4 * 1024 * 1024
+CMD_LIMIT = 96 * 1024
+
+def now():
+    return time.strftime('%Y-%m-%dT%H:%M:%S%z')
+
+def trunc(text, n=CMD_LIMIT):
+    if len(text) <= n:
+        return text
+    return text[:n] + f'\n[... truncated {len(text)-n} bytes ...]\n'
+
+class Ctx:
+    def __init__(self, out, quick=False, allow_nonroot=False, matrix=None):
+        self.out = Path(out)
+        self.quick = quick
+        self.root = os.geteuid() == 0
+        self.allow_nonroot = allow_nonroot
+        self.matrix = Path(matrix) if matrix else DEFAULT_MATRIX
+        self.raw = self.out / 'raw.log'
+        self.raw_bytes = 0
+        self._dmesg = None
+        self._inputs = None
+        self._cache = {}
+
+    # ---------- primitive helpers ----------
+    def log(self, text):
+        if self.raw_bytes >= RAW_LIMIT:
+            return
+        data = text.encode('utf-8', 'replace')
+        if self.raw_bytes + len(data) > RAW_LIMIT:
+            data = data[:RAW_LIMIT - self.raw_bytes]
+            data += b'\n[... raw log truncated ...]\n'
+        with self.raw.open('ab') as f:
+            f.write(data)
+        self.raw_bytes += len(data)
+
+    def sh(self, cmd, timeout=10, log=True, argv=None):
+        """Run a shell command; return (rc, stdout+stderr). Never raises."""
+        if argv is None:
+            argv = ['sh', '-c', cmd]
+        if log:
+            self.log(f'\n$ {cmd}\n')
+        try:
+            p = subprocess.run(argv, stdin=subprocess.DEVNULL,
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                               timeout=timeout)
+            out = p.stdout.decode('utf-8', 'replace')
+            rc = p.returncode
+        except FileNotFoundError:
+            out, rc = 'command not found', 127
+        except subprocess.TimeoutExpired as e:
+            out = ((e.stdout or b'').decode('utf-8', 'replace') +
+                   f'\n[timeout after {timeout}s]')
+            rc = 124
+        except Exception as e:  # pragma: no cover
+            out, rc = f'[{e}]', 125
+        if log:
+            self.log(trunc(out))
+            self.log(f'[exit {rc}]\n')
+        return rc, out
+
+    def run(self, argv, timeout=10, log=True):
+        return self.sh(' '.join(argv), timeout=timeout, log=log, argv=argv)
+
+    def read(self, path, maxbytes=65536):
+        try:
+            with open(path, 'rb') as f:
+                data = f.read(maxbytes + 1)
+            if len(data) > maxbytes:
+                data = data[:maxbytes] + b'\n[... truncated ...]\n'
+            return data.decode('utf-8', 'replace').strip('\x00').strip()
+        except Exception:
+            return ''
+
+    def show(self, path, label=None):
+        text = self.read(path)
+        self.log(f'\n$ cat {path}\n{trunc(text)}\n')
+        return text
+
+    def exists(self, path):
+        return os.path.exists(path)
+
+    def glob(self, pattern):
+        return sorted(glob.glob(pattern))
+
+    def which(self, name):
+        return shutil.which(name)
+
+    def pkg(self, name):
+        dp = '/var/lib/dpkg'
+        rc, out = self.sh(
+            f"dpkg-query --admindir={dp} -W -f='${{Status}}|${{Version}}' {name} 2>/dev/null",
+            log=False)
+        if rc == 0 and 'install ok installed' in out:
+            return out.strip().split('|')[-1]
+        return None
+
+    def pkgs(self, names):
+        return {n: self.pkg(n) for n in names if self.pkg(n)}
+
+    def unit(self, name):
+        rc, out = self.sh(f'systemctl is-active {name} 2>/dev/null', log=False)
+        return out.strip() if rc == 0 else out.strip() or 'unknown'
+
+    def unit_status(self, name):
+        rc, out = self.sh(f'systemctl status --no-pager -l {name} 2>&1 | head -25', log=False)
+        return out.strip()
+
+    def user_sh(self, cmd, timeout=12):
+        """Run as user erhai with the live session environment, if possible."""
+        env = {
+            'HOME': f'/home/{USER}',
+            'USER': USER,
+            'LOGNAME': USER,
+            'XDG_RUNTIME_DIR': f'/run/user/{UID}',
+            'DBUS_SESSION_BUS_ADDRESS': f'unix:path=/run/user/{UID}/bus',
+            'WAYLAND_DISPLAY': os.environ.get('WAYLAND_DISPLAY', 'wayland-0'),
+            'DISPLAY': os.environ.get('DISPLAY', ':0'),
+            'PATH': '/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin',
+        }
+        if self.root and self.which('runuser') and os.path.exists(f'/run/user/{UID}'):
+            argv = ['runuser', '-u', USER, '--', 'env']
+            argv += [f'{k}={v}' for k, v in env.items()]
+            argv += ['sh', '-c', cmd]
+            return self.sh(f'runuser -u {USER} -- {cmd}', timeout=timeout, argv=argv)
+        if os.geteuid() == UID:
+            argv = ['env'] + [f'{k}={v}' for k, v in env.items()] + ['sh', '-c', cmd]
+            return self.sh(cmd, timeout=timeout, argv=argv)
+        return 126, 'no user session (run as erhai or start a desktop session)'
+
+    # ---------- cached data ----------
+    def dmesg(self):
+        if self._dmesg is None:
+            try:
+                p = subprocess.run(['dmesg'], stdin=subprocess.DEVNULL,
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                   timeout=15)
+                self._dmesg = p.stdout.decode('utf-8', 'replace')
+            except Exception as e:
+                self._dmesg = f'[dmesg unavailable: {e}]'
+            self.log('\n$ dmesg\n' + trunc(self._dmesg) + '\n')
+        return self._dmesg
+
+    def grep_dmesg(self, pattern, limit=80):
+        hits = [l for l in self.dmesg().splitlines() if re.search(pattern, l, re.I)]
+        return hits[-limit:]
+
+    def inputs(self):
+        if self._inputs is not None:
+            return self._inputs
+        text = self.read('/proc/bus/input/devices')
+        blocks = re.split(r'\n\s*\n', text)
+        devs = []
+        for b in blocks:
+            if not b.strip():
+                continue
+            d = {'raw': b.strip(), 'handlers': '', 'ev': '', 'name': '', 'sysfs': '', 'phys': ''}
+            for line in b.splitlines():
+                m = re.match(r'[NP]:\s*(\w+)=(.*)', line.strip())
+                if m:
+                    d[m.group(1).lower()] = m.group(2).strip()
+                m = re.match(r'H:\s*Handlers=(.*)', line.strip())
+                if m:
+                    d['handlers'] = m.group(1).strip()
+                m = re.match(r'B:\s*EV=(.*)', line.strip())
+                if m:
+                    d['ev'] = m.group(1).strip()
+            devs.append(d)
+        self._inputs = devs
+        return devs
+
+    def find_inputs(self, *patterns):
+        found = []
+        for d in self.inputs():
+            hay = ' '.join([d.get('name', ''), d.get('sysfs', ''), d.get('phys', ''), d.get('raw', '')])
+            if any(re.search(p, hay, re.I) for p in patterns):
+                found.append(d)
+        return found
+
+    def iio(self):
+        out = []
+        for d in self.glob('/sys/bus/iio/devices/iio:device*'):
+            name = self.read(f'{d}/name')
+            attrs = sorted(os.path.basename(x) for x in glob.glob(f'{d}/*') if
+                           re.match(r'(in|out)_', os.path.basename(x)))
+            out.append({'path': d, 'name': name, 'attrs': attrs})
+        return out
+
+    def drm(self):
+        out = {}
+        for c in self.glob('/sys/class/drm/card*-*'):
+            name = os.path.basename(c)
+            out[name] = {
+                'status': self.read(f'{c}/status'),
+                'enabled': self.read(f'{c}/enabled'),
+                'modes': self.read(f'{c}/modes').splitlines(),
+                'driver': os.path.realpath(f'{c}/device/driver') if os.path.exists(f'{c}/device/driver') else '',
+            }
+        return out
+
+    def backlights(self):
+        out = {}
+        for b in self.glob('/sys/class/backlight/*'):
+            out[os.path.basename(b)] = {
+                'brightness': self.read(f'{b}/brightness'),
+                'max_brightness': self.read(f'{b}/max_brightness'),
+                'actual_brightness': self.read(f'{b}/actual_brightness'),
+                'type': self.read(f'{b}/type'),
+                'driver': os.path.realpath(f'{b}/device/driver') if os.path.exists(f'{b}/device/driver') else '',
+            }
+        return out
+
+    def result(self, status, evidence=None, missing=None, **details):
+        return {
+            'status': status,
+            'confidence': details.pop('confidence', 'medium'),
+            'evidence': [e for e in (evidence or []) if e],
+            'missing': [m for m in (missing or []) if m],
+            'details': details,
+        }
+
+    def present(self, names):
+        return [n for n in names if self.pkg(n)]
+
+    def absent(self, names):
+        return [n for n in names if not self.pkg(n)]
+
+    # ---------- baseline ----------
+    def baseline(self):
+        base = {
+            'collected_at': now(),
+            'collector': f'erhai-hw-diag {VERSION}',
+            'root': self.root,
+            'uname': self.read('/proc/version').strip(),
+            'os_release': self.read('/etc/os-release'),
+            'cmdline': self.read('/proc/cmdline'),
+            'model': self.read('/proc/device-tree/model'),
+            'compatible': self.read('/proc/device-tree/compatible'),
+            'hostname': socket.gethostname(),
+            'debian_version': self.read('/etc/debian_version'),
+            'erhai_hardware': 'OnePlus Pad 2 Pro' in self.read('/proc/device-tree/model'),
+            'root_mount': self.read('/proc/mounts'),
+            'modules': self.read('/proc/modules'),
+        }
+        self.sh('systemctl --failed --no-pager', timeout=10)
+        self.sh('uname -a; id; cat /proc/uptime', timeout=5)
+        self.sh('cat /proc/mounts', timeout=5)
+        self.sh('ls -l /dev/block/by-name 2>&1 | head -80', timeout=5)
+        self.sh('ls -l /sys/class/drm', timeout=5)
+        self.sh('cat /proc/bus/input/devices', timeout=5)
+        self.sh('ls -l /sys/class/leds /sys/class/backlight /sys/class/power_supply /sys/class/thermal 2>&1', timeout=5)
+        self.sh('ls -l /sys/bus/iio/devices 2>&1', timeout=5)
+        self.sh('ls -l /sys/class/net /sys/class/bluetooth /sys/class/udc /sys/class/typec 2>&1', timeout=5)
+        self.sh('lspci 2>&1; lsusb 2>&1', timeout=8)
+        self.sh('lsmod 2>&1 | head -120', timeout=5)
+        self.sh('journalctl -b -k --no-pager 2>/dev/null | grep -iE "erhai|wcn|ath12k|qca|adreno|gpucc|dispcc|ktz|aw88261|wcd939|sc820|sc1300|cps8601|sc8547|iio|ssc|hall|pogo|nt36536|typec|ucsi|battmgr|rtc|thermal|q6apm|audio" | tail -300', timeout=15)
+        self.sh('systemctl --no-pager --type=service --state=running 2>/dev/null | head -100', timeout=8)
+        self.sh('journalctl -b -u erhai-sensors-import-persist.service -u erhai-sensors-gate.service -u erhai-sensors-rpcd.service -u iio-sensor-proxy.service -u erhai-physical-platform.service --no-pager -l 2>&1 | tail -240', timeout=12)
+        self.sh('ls -l /dev/disk/by-partlabel /dev/block/by-name 2>&1; lsblk -o NAME,PARTLABEL,FSTYPE,SIZE,MOUNTPOINTS 2>&1 | head -40; ls -la /var/lib/erhai/sensors /var/lib/erhai/sensors/persist/registry /run/erhai-sensors 2>&1 | head -80', timeout=10)
+        self.sh('for f in /run/erhai-sensors/accel-gate.result /run/erhai-sensors/accel-gate.log /run/erhai-sensors-persist.log /var/lib/erhai/sensors/import.log; do [ -e "$f" ] && { echo "--- $f"; head -40 "$f"; }; done; ls -l /sys/devices/soc0 2>&1 | head -10', timeout=8)
+        self.sh('systemd-detect-virt --vm 2>&1; echo rc=$?; systemctl show -p Virtualization --value 2>&1; cat /proc/self/mounts | grep -E "erhai-physical-platform|devicetree/base/hypervisor" || true', timeout=8)
+        self.sh('journalctl -b --no-pager 2>/dev/null | grep -iE "erhai-sensors|sensors-import|iio-sensor|persist|erhai-physical|fastrpc-adsp" | tail -160', timeout=12)
+        self.sh("dpkg-query -W -f='${Package} ${Version}\\n' 2>/dev/null | grep -E '^(erhai|piano|qcom|gnome-shell|gnome-control|mutter|linux-image|pipewire|wireplumber|libcamera|gstreamer|iio|libssc|atusb|bluez|network-manager|iw|upower|tuned|power-profiles|gnome-snapshot|showtime|resources|waydroid|gunyah|snapd|ibus|fcitx|exfat|ntfs|udisks)'", timeout=10)
+        return base
+
+    # ---------- probes ----------
+    def probe_system_update(self):
+        files = ['/etc/apt/sources.list'] + self.glob('/etc/apt/sources.list.d/*')
+        text = '\n'.join(self.read(f) for f in files if self.read(f))
+        uris = [l for l in text.splitlines() if l.strip() and not l.startswith('#')]
+        keyrings = self.glob('/etc/apt/keyrings/*') + self.glob('/usr/share/keyrings/*erhai*') + self.glob('/etc/apt/trusted.gpg.d/*erhai*')
+        erhai_src = [l for l in uris if re.search(r'erhai|piano|onepluspad', l, re.I)]
+        ev = [f'sources: {len(uris)} active entries', 'erhai/piano source: ' + (str(len(erhai_src)) if erhai_src else 'none')]
+        if keyrings:
+            ev.append('keyrings: ' + ', '.join(os.path.basename(k) for k in keyrings[:8]))
+        missing = []
+        if not erhai_src:
+            missing.append('erhai signed APT source (Ubuntu-only project update channel)')
+        if not self.pkg('erhai-archive-keyring'):
+            missing.append('erhai-archive-keyring package')
+        status = 'ok' if uris else 'fail'
+        return self.result(status, ev, missing,
+                           apt_sources=uris[:30], keyring_present=bool(keyrings or self.pkg('erhai-archive-keyring')),
+                           context='Debian APT works; the project update channel is Ubuntu-only.')
+
+    def probe_boot_storage(self):
+        mounts = self.read('/proc/mounts')
+        root = [l for l in mounts.splitlines() if ' / ' in l]
+        byname = self.glob('/dev/block/by-name/*')
+        ufs = self.glob('/sys/bus/platform/drivers/ufshcd*') + self.glob('/sys/class/scsi_device/*/device/model')
+        skyward = self.exists('/skyward') or self.exists('/dev/mapper/skyward-root')
+        ev = [f'root: {root[0] if root else "not in /proc/mounts"}',
+              f'by-name nodes: {len(byname)}',
+              'skyward map/device: ' + ('present' if skyward else 'absent')]
+        missing = []
+        if not root:
+            missing.append('root mount')
+        # Debian does not create /dev/block/by-name links; root on
+        # /dev/skyward-root (or /dev/sda*) is normal. Only a missing root is
+        # a gap here.
+        status = 'ok' if root else 'fail'
+        return self.result(status, ev, missing,
+                           root_mount=root[0] if root else '', ufs_driver=bool(ufs),
+                           skyward=skyward, by_name=bool(byname))
+
+    def probe_display(self):
+        drm = self.drm()
+        dsi = {k: v for k, v in drm.items() if 'DSI' in k}
+        back = self.backlights()
+        compositor = self.sh('pgrep -a -f "gnome-shell|sway|weston|kwin" 2>/dev/null | head -5', log=False)[1].strip()
+        connected = [k for k, v in dsi.items() if v.get('status') == 'connected']
+        ev = [f'DSI connectors: {", ".join(f"{k}={v.get("status")}" for k,v in dsi.items()) or "none"}',
+              f'DRM drivers: {", ".join(sorted({v["driver"] for v in drm.values() if v.get("driver")})) or "none"}',
+              f'backlights: {", ".join(back) or "none"}',
+              'compositor: ' + (compositor.splitlines()[0] if compositor else 'not detected')]
+        missing = []
+        if not connected:
+            missing.append('connected DSI connector')
+        if not back:
+            missing.append('backlight device')
+        if not compositor:
+            missing.append('desktop compositor session (manual check)')
+        status = 'ok' if (connected or any(v.get('modes') for v in dsi.values())) and back else ('partial' if drm else 'fail')
+        return self.result(status, ev, missing, dsi=dsi, backlights=back,
+                           compositor=compositor, confidence='high' if connected and back else 'medium')
+
+    def probe_touch(self):
+        devs = self.find_inputs(r'nt36536', r'touch', r'novatek', r'touchscreen')
+        dmesg = self.grep_dmesg(r'nt36536|novatek|touch', 20)
+        names = sorted({d.get('name', '') for d in devs})
+        ev = [f'input devices: {", ".join(names) or "none"}'] + ([f'dmesg: {dmesg[-1]}'] if dmesg else [])
+        if not devs:
+            return self.result('fail' if self.grep_dmesg(r'nt36536', 5) else 'unknown', ev,
+                               ['nt36536 input device'],
+                               note='若当前无触控，检查 dmesg/DTB/udev；不要仅凭无 input 设备判断驱动缺失。')
+        return self.result('ok', ev, [], input_devices=[d.get('name', '') for d in devs], manual='手指触控需人工确认')
+
+    def probe_gpu(self):
+        dri = self.glob('/dev/dri/*')
+        driver = ''
+        if os.path.exists('/sys/bus/platform/devices/3d00000.gpu/driver'):
+            driver = os.path.basename(os.path.realpath('/sys/bus/platform/devices/3d00000.gpu/driver'))
+        gpucc = self.present(['gpucc-eliza']) or any('gpucc' in l for l in self.read('/proc/modules').splitlines())
+        # Mesa A830 wildcard patch on disk
+        patched = []
+        for f in self.glob('/usr/lib/aarch64-linux-gnu/libgallium-*.so') + ['/usr/lib/aarch64-linux-gnu/libvulkan_freedreno.so']:
+            if os.path.exists(f):
+                try:
+                    with open(f, 'rb') as fh:
+                        data = fh.read()
+                    patched.append(os.path.basename(f) + (':A830-patched' if bytes.fromhex('01000544ffff0000') in data else ':unpatched'))
+                except Exception:
+                    pass
+        ev = [f'/dev/dri: {", ".join(os.path.basename(x) for x in dri) or "none"}',
+              f'3d00000.gpu driver: {driver or "not bound"}',
+              'Mesa libs: ' + (', '.join(patched) or 'not found')]
+        if self.quick:
+            glx, vul = '', ''
+        else:
+            _, glx = self.user_sh('glxinfo -B 2>&1', timeout=15)
+            _, vul = self.user_sh('vulkaninfo --summary 2>&1', timeout=20)
+        renderer = ''
+        m = re.search(r'(?:OpenGL renderer string|Device):\s*(.+)', glx)
+        if m:
+            renderer = m.group(1).strip()
+        accel = 'Accelerated: yes' in glx
+        # vulkaninfo lists a software fallback as a second device (GPU1:
+        # llvmpipe) even when GPU0 is the real Adreno/Turnip device. Only the
+        # first device (or the GL renderer) decides hardware vs software.
+        vk_block = vul.split('GPU0:', 1)[1] if 'GPU0:' in vul else vul
+        vk_dev = ''
+        vm = re.search(r'deviceName\s*=\s*(.+)', vk_block)
+        if vm:
+            vk_dev = vm.group(1).strip()
+        vk_ok = ('adreno' in vk_dev.lower() or 'turnip' in vk_block.lower()[:400]
+                 or 'Adreno' in vul or 'Turnip' in vul)
+        sw = ('llvmpipe' in renderer.lower() or 'softpipe' in renderer.lower()
+              or 'swrast' in renderer.lower()
+              or (not renderer and vk_dev and ('llvmpipe' in vk_dev.lower()
+                                               or 'softpipe' in vk_dev.lower())))
+        ev.append('glxinfo renderer: ' + (renderer or ('llvmpipe' if sw else 'not available')))
+        ev.append('OpenGL accelerated: ' + ('yes' if accel else ('no' if glx else 'not probed')))
+        ev.append('Vulkan GPU0: ' + (vk_dev or 'not probed') + '; hardware=' + ('yes' if vk_ok else 'no'))
+        if 'llvmpipe' in vul.lower() and vk_ok:
+            ev.append('Vulkan also lists a software fallback device (GPU1); not a failure')
+        missing = []
+        status = 'unknown'
+        if 'renderer' in locals() and renderer:
+            if ('adreno' in renderer.lower() or 'freedreno' in renderer.lower()) and not sw:
+                status = 'ok'
+            elif sw:
+                status = 'fail'
+                missing.append('hardware GL renderer (llvmpipe in use; run erhai-mesa-a830-fix or Mesa 26.3)')
+            elif accel:
+                status = 'ok'
+        elif dri and driver == 'adreno':
+            status = 'partial' if not patched or any(':unpatched' in p for p in patched) else 'ok'
+            ev.append('no user-session GL probe; based on kernel/Mesa state')
+        if status == 'ok' and not vk_ok and not self.quick:
+            status = 'partial'
+            missing.append('Vulkan Turnip hardware device')
+        if not dri:
+            status = 'fail'
+            missing.append('/dev/dri nodes')
+        return self.result(status, ev, missing, dri=dri, driver=driver,
+                           renderer=renderer, glxinfo=trunc(glx, 4000), vulkan=trunc(vul, 4000),
+                           mesa=patched, manual='桌面/GL/Vulkan 与应用需人工确认（见 erhai-gpu-diag）')
+
+    def probe_brightness(self):
+        back = self.backlights()
+        dmesg = self.grep_dmesg(r'ktz8868|backlight|brightness', 15)
+        ev = [f'backlight: {", ".join(back) or "none"}'] + ([f'dmesg: {dmesg[-1]}'] if dmesg else [])
+        if not back:
+            return self.result('fail', ev, ['backlight device'])
+        usable = [k for k, v in back.items() if v.get('brightness') != '' and v.get('max_brightness')]
+        return self.result('ok' if usable else 'partial', ev, [] if usable else ['brightness/max_brightness readable'],
+                           backlights=back, manual='手动调光/熄屏需人工确认')
+
+    def probe_pogo_keyboard(self):
+        pogo = self.find_inputs(r'pogo', r'21ce', r'oneplus.*keyboard', r'keyboard.*oneplus', r'pogo.*kbd')
+        tp = self.find_inputs(r'touchpad', r'trackpad')
+        generic = self.find_inputs(r'keyboard', r'kbd')
+        pnames = sorted({d.get('name', '') for d in pogo})
+        tnames = sorted({d.get('name', '') for d in tp})
+        gnames = sorted({d.get('name', '') for d in generic})
+        hwdb = self.glob('/etc/udev/hwdb.d/*') + self.glob('/usr/lib/udev/hwdb.d/*')
+        ev = [f'pogo keyboard devices: {", ".join(pnames) or "none"}',
+              f'touchpad devices: {", ".join(tnames) or "none"}',
+              'other keyboard devices: ' + (', '.join(gnames) or 'none'),
+              f'udev hwdb rules: {len(hwdb)}']
+        if not pogo and not tp:
+            # A USB keyboard is not the pogo cover; without either pogo input
+            # device the cover is probably detached. Do not call that a gap.
+            return self.result('unknown', ev, ['pogo keyboard/touchpad input device (attach the cover and retry)'],
+                               note='当前只看到普通键盘/无 Pogo 触控板；吸附磁吸键盘后再采一次。')
+        kb = bool(pogo)
+        tp_ok = bool(tp)
+        return self.result('ok' if kb and tp_ok else 'partial', ev,
+                           [] if kb and tp_ok else (['touchpad'] if kb else ['pogo keyboard']),
+                           input_devices=pnames + tnames,
+                           manual='F1～F12、Esc、按住拖动需人工确认')
+
+    def probe_input_method(self):
+        procs = self.sh('pgrep -a -f "ibus-daemon|fcitx5" 2>/dev/null | head -8', log=False)[1].strip()
+        im = self.pkg('ibus'); fcitx = self.pkg('fcitx5')
+        imcfg = self.sh('im-config -l 2>&1 | head -5', log=False)[1].strip()
+        sources = self.sh("runuser -u erhai -- env XDG_RUNTIME_DIR=/run/user/1000 gsettings get org.gnome.desktop.input-sources sources 2>/dev/null || true", log=False)[1].strip()
+        ext = self.sh("runuser -u erhai -- env XDG_RUNTIME_DIR=/run/user/1000 gnome-extensions list 2>/dev/null | grep -iE 'keyboard|onboard|squeek|tablet' || true", log=False)[1].strip()
+        ev = [f'ibus package: {im or "absent"}; fcitx5 package: {fcitx or "absent"}',
+              'processes: ' + (procs.splitlines()[0] if procs else 'none'),
+              'input sources: ' + (sources or 'not available')]
+        status = 'ok' if ('ibus-daemon' in procs or im) else 'fail'
+        missing = []
+        if not procs:
+            missing.append('running IBus/Fcitx daemon')
+        return self.result(status, ev, missing, im_config=imcfg, fcitx5=fcitx,
+                           screen_keyboard_ext=ext, manual='候选框/触摸点选/屏幕键盘需人工确认')
+
+    def probe_stylus(self):
+        devs = self.find_inputs(r'pen', r'stylus', r'nt36536', r'wacom')
+        dmesg = self.grep_dmesg(r'nt36536|pen|stylus', 15)
+        names = sorted({d.get('name', '') for d in devs})
+        ev = [f'pen/stylus input devices: {", ".join(names) or "none"}'] + ([f'dmesg: {dmesg[-1]}'] if dmesg else [])
+        if not devs:
+            return self.result('unknown', ev, ['pen input device (attach pen and retry)'], manual='压感/悬停需人工确认')
+        return self.result('ok', ev, [], manual='压感/悬停需人工确认')
+
+    def probe_pen_charge(self):
+        dmesg = self.grep_dmesg(r'cps8601|pen charge|wireless', 20)
+        up = self.sh('upower -d 2>/dev/null | grep -iE "pen|pencil|model|battery" | head -20', log=False)[1].strip()
+        ev = [f'dmesg: {dmesg[-1]}'] if dmesg else ['no CPS8601/pen-charge dmesg line']
+        if up:
+            ev.append('upower: ' + up.splitlines()[0])
+        return self.result('unknown', ev, ['pen attached + CPS8601 charging confirmation (manual)'],
+                           manual='吸附手写笔并观察充电/蓝牙电量；Ubuntu 曾因上电顺序修复，不可仅凭 sysfs 判定。')
+
+    def probe_wifi(self):
+        net = self.sh('iw dev 2>&1', log=False)[1].strip()
+        dmesg = self.grep_dmesg(r'ath12k|wcn7860|wlan', 20)
+        nm = self.sh('nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device 2>/dev/null | head -20', log=False)[1].strip()
+        rf = self.sh('rfkill list bluetooth; rfkill list wlan 2>/dev/null || rfkill list 2>/dev/null', log=False)[1].strip()
+        reg = self.sh('iw reg get 2>/dev/null | head -25', log=False)[1].strip()
+        wlan = [d for d in self.glob('/sys/class/net/*') if self.exists(f'{d}/wireless') or self.exists(f'{d}/phy80211')]
+        ev = [f'wlan interfaces: {", ".join(os.path.basename(x) for x in wlan) or "none"}',
+              'ath12k dmesg: ' + ('yes' if any('ath12k' in l.lower() for l in dmesg) else 'no')]
+        if nm:
+            ev.append('NetworkManager: ' + nm.splitlines()[0])
+        if rf:
+            ev.append('rfkill: ' + '; '.join(l.strip() for l in rf.splitlines()[:4]))
+        if not wlan:
+            return self.result('fail', ev, ['wireless interface (/sys/class/net/*/wireless)'],
+                               iw=net, dmesg=dmesg[-5:], regulatory=reg)
+        if not any('ath12k' in l.lower() for l in dmesg):
+            return self.result('partial', ev, ['ath12k driver evidence in dmesg'], iw=net, regulatory=reg)
+        return self.result('ok', ev, [], iw=net, nmcli=nm, regulatory=reg, rfkill=rf,
+                           limitations='5 GHz only passive scan; no 5 GHz AP; changing country while associated may crash WLAN firmware (Ubuntu limitation).')
+
+    def probe_bluetooth(self):
+        hci = self.glob('/sys/class/bluetooth/hci*')
+        dmesg = self.grep_dmesg(r'Bluetooth|hci0|qca|wcn7860', 25)
+        addr = self.read('/sys/class/bluetooth/hci0/address')
+        bt = self.sh('bluetoothctl list 2>&1; bluetoothctl show 2>&1 | head -25', log=False)[1].strip()
+        ad = self.sh('erhai-bt-address --show 2>&1', log=False)[1].strip()
+        svc = self.unit('erhai-bt-address.service')
+        cm = re.search(r'Controller\s+([0-9A-Fa-f:]{17})', bt)
+        ctrl = cm.group(1) if cm else ''
+        if not addr:
+            addr = ctrl
+        ev = [f'hci devices: {", ".join(os.path.basename(x) for x in hci) or "none"}',
+              f'controller address: {addr or "unknown"}',
+              'erhai-bt-address.service: ' + svc]
+        if ad:
+            ev.append('erhai-bt-address --show: ' + '; '.join(ad.splitlines()[:3]))
+        if dmesg:
+            ev.append('dmesg: ' + dmesg[-1])
+        if not hci:
+            return self.result('fail', ev, ['hci0 controller (kernel Bluetooth/QCA)'], bluetoothctl=bt, dmesg=dmesg[-10:])
+        if not ctrl or 'No default controller' in bt:
+            return self.result('partial', ev, ['BlueZ controller (bluetoothctl list)'],
+                               bluetoothctl=bt, service=svc, hint='Check erhai-bt-address.service; Python 3.13 bind fix required.')
+        return self.result('ok', ev, [], bluetoothctl=bt, address=ctrl, service=svc, dmesg=dmesg[-10:], manual='扫描/连接设备需人工确认')
+
+    def probe_usb_gadget(self):
+        udc = self.glob('/sys/class/udc/*')
+        cfg = self.glob('/sys/kernel/config/usb_gadget/*')
+        ip = self.sh('ip -br link 2>/dev/null | head -20', log=False)[1].strip()
+        dmesg = self.grep_dmesg(r'gadget|dwc3|ncm|usb.*device|configfs', 20)
+        ev = [f'UDC: {", ".join(os.path.basename(x) for x in udc) or "none"}',
+              f'configfs gadgets: {", ".join(os.path.basename(x) for x in cfg) or "none"}']
+        if ip:
+            ev.append('links: ' + '; '.join(l.strip() for l in ip.splitlines()[:6]))
+        if not udc:
+            return self.result('unknown', ev, ['USB device controller (UDC)'], note='需要 USB-C 连接主机作为 device 时验证。')
+        return self.result('ok' if cfg or 'ncm' in ip.lower() else 'partial', ev,
+                           [] if cfg or 'ncm' in ip.lower() else ['NCM gadget/configfs'],
+                           ip=ip, dmesg=dmesg[-5:], manual='USB 网络连接与插拔恢复需人工确认（Ubuntu 也仅 partial）。')
+
+    def probe_usb_host(self):
+        usb = self.glob('/sys/bus/usb/devices/*')
+        roots = [d for d in usb if os.path.basename(d).count('-') == 0]
+        roles = self.glob('/sys/class/typec/port*/data_role')
+        lsusb = self.sh('lsusb 2>&1 | head -20', log=False)[1].strip()
+        dmesg = self.grep_dmesg(r'xhci|usb [0-9]|typec|role switch', 20)
+        ev = [f'USB root hubs: {len(roots)}', 'typec data_role: ' + (', '.join(self.read(r) for r in roles) or 'none')]
+        if lsusb:
+            ev.append('lsusb: ' + lsusb.splitlines()[0])
+        status = 'ok' if roots else 'fail'
+        return self.result(status, ev, [] if roots else ['xHCI root hub'],
+                           lsusb=lsusb, roles=roles, dmesg=dmesg[-5:], manual='插键鼠/U 盘/扩展坞确认；扩展坞睡眠后 USB3 可能降速（Ubuntu 已知）。')
+
+    def probe_usb_storage(self):
+        mods = self.present(['exfatprogs', 'ntfs-3g', 'udisks2', 'exfat-fuse'])
+        missing = [x for x in ['exfatprogs', 'ntfs-3g', 'udisks2'] if not self.pkg(x)]
+        mem = self.sh('grep -iE "exfat|ntfs|uas" /proc/filesystems /proc/modules 2>/dev/null | head -20', log=False)[1].strip()
+        ud = self.sh('udisksctl status 2>&1 | head -20', log=False)[1].strip()
+        ev = [f'packages: {", ".join(mods) or "none"}', f'kernel exfat/ntfs/uas: {"yes" if mem else "not loaded"}']
+        if ud:
+            ev.append('udisks: ' + ud.splitlines()[0])
+        status = 'ok' if not missing and (mem or self.pkg('exfatprogs')) else ('partial' if mods else 'fail')
+        return self.result(status, ev, missing, udisks=ud, kernel=mem,
+                           manual='插 exFAT/NTFS U 盘确认自动挂载/中文文件名；USB 光驱 ISO 9660/Joliet/UDF 需人工。')
+
+    def probe_external_display(self):
+        drm = self.drm()
+        dp = {k: v for k, v in drm.items() if re.search(r'DP|HDMI', k)}
+        connected = [k for k, v in dp.items() if v.get('status') == 'connected']
+        ev = [f'DP connectors: {", ".join(f"{k}={v.get("status")}" for k,v in dp.items()) or "none"}',
+              f'connected: {", ".join(connected) or "none"}']
+        if not dp:
+            return self.result('fail', ev, ['DisplayPort connector'])
+        if not connected:
+            return self.result('unknown', ev, ['external DP monitor connected'], manual='接 USB-C DP 显示器并确认输出。')
+        return self.result('ok', ev, [], dp=dp, manual='外接显示/触摸位置/链路训练需人工确认。')
+
+    def probe_dp_audio(self):
+        ext = self.probe_external_display()
+        wp = self.sh('wpctl status 2>&1 | head -60', log=False)[1].strip()
+        pactl = self.sh('pactl list short cards 2>&1; pactl list short sinks 2>&1', log=False)[1].strip()
+        dp = bool(re.search(r'DP|DisplayPort|HDMI', wp + '\n' + pactl, re.I))
+        ev = ['display connector: ' + ext['status'], 'PipeWire/Pulse DP sink: ' + ('yes' if dp else 'not found')]
+        if ext['status'] == 'unknown':
+            return self.result('unknown', ev, ['external DP monitor connected'], wpctl=wp, pactl=pactl, manual='接 DP 显示器并检查音频输出设备。')
+        if not dp:
+            return self.result('fail', ev, ['DP audio sink in PipeWire/PulseAudio'], wpctl=wp, pactl=pactl)
+        return self.result('ok', ev, [], wpctl=wp, pactl=pactl, manual='选择 DP 音频输出并播放确认。')
+
+    def probe_mic(self):
+        arec = self.sh('arecord -l 2>&1 | head -25', log=False)[1].strip()
+        src = self.sh('pactl list short sources 2>&1 | head -20', log=False)[1].strip()
+        dmesg = self.grep_dmesg(r'wcd939|audio|q6apm|aw88261|sound', 20)
+        ev = [f'arecord devices: {"yes" if re.search(r"card [0-9]+:", arec) else "none"}']
+        if src:
+            ev.append('PulseAudio sources: ' + '; '.join(l.strip() for l in src.splitlines()[:4]))
+        if dmesg:
+            ev.append('dmesg: ' + dmesg[-1])
+        if not arec or 'no soundcards' in arec.lower():
+            return self.result('fail', ev, ['ALSA capture device'], pactl=src, dmesg=dmesg[-5:])
+        return self.result('ok', ev, [], arecord=arec, sources=src, dmesg=dmesg[-5:], manual='录音（含睡眠前后）与双通道需人工确认。')
+
+    def probe_speaker(self):
+        aplay = self.sh('aplay -l 2>&1 | head -25', log=False)[1].strip()
+        sinks = self.sh('pactl list short sinks 2>&1 | head -20', log=False)[1].strip()
+        dmesg = self.grep_dmesg(r'aw88261|q6apm|q6afe|AudioReach|wsa|speaker', 20)
+        ev = [f'ALSA playback: {"yes" if re.search(r"card [0-9]+:", aplay) else "none"}']
+        if dmesg:
+            ev.append('dmesg: ' + dmesg[-1])
+        if sinks:
+            ev.append('PulseAudio sinks: ' + '; '.join(l.strip() for l in sinks.splitlines()[:4]))
+        if not aplay or 'no soundcards' in aplay.lower():
+            return self.result('fail', ev, ['ALSA playback device'], dmesg=dmesg[-5:], sinks=sinks)
+        return self.result('partial', ev, ['原厂 DSP 扬声器保护（Ubuntu 同样缺失，属已知 partial）'],
+                           aplay=aplay, sinks=sinks, dmesg=dmesg[-5:],
+                           manual='播放音频确认左右声道随屏幕方向切换；Ubuntu 本身亦为 partial。')
+
+    def probe_usb_c_analog_audio(self):
+        dmesg = self.grep_dmesg(r'wcd939|headset|analog|usb.*audio', 20)
+        return self.result('unknown', ['Ubuntu 也未实现 USB-C 模拟音频/耳麦检测（非 parity 目标）'] + dmesg[-2:],
+                           ['hardware support not implemented in Ubuntu'], dmesg=dmesg[-5:])
+
+    def probe_video_playback(self):
+        if self.quick:
+            return self.result('unknown', ['quick mode: skipped gst-inspect'], ['run without --quick'])
+        dec = {}
+        for el in ['vah264dec', 'vah265dec', 'vavp9dec', 'playbin']:
+            rc, out = self.sh(f'gst-inspect-1.0 {el} 2>&1 | head -5', log=False)
+            dec[el] = rc == 0
+        vinfo = self.sh('vainfo --display drm --device /dev/dri/renderD128 2>&1 | head -40', log=False)[1]
+        players = self.present(['showtime', 'totem', 'celluloid', 'mpv'])
+        va_ok = 'H264' in vinfo or 'HEVC' in vinfo
+        ev = ['GStreamer: ' + ', '.join(f'{k}={"yes" if v else "no"}' for k, v in dec.items()),
+              'vainfo: ' + ('Iris VA driver' if 'Iris' in vinfo or 'VA-API' in vinfo else 'not available'),
+              'players: ' + (', '.join(players) or 'none')]
+        missing = [f'gst element {k}' for k, v in dec.items() if not v and k != 'playbin']
+        if not va_ok:
+            missing.append('VA-API decode (vainfo)')
+        if missing:
+            status = 'fail' if not va_ok else 'partial'
+        elif not any(dec.get(k) for k in ['vah264dec', 'vah265dec', 'vavp9dec']):
+            status = 'partial'
+        else:
+            status = 'ok' if players else 'partial'
+            if not players:
+                missing.append('video player package (showtime/totem/celluloid/mpv)')
+        return self.result(status, ev, missing, gst=dec, vainfo=trunc(vinfo, 3000), players=players,
+                           manual='播放 H.264/H.265/VP9 与拖动进度需人工确认；Ubuntu 默认 Showtime 为 Ubuntu app。')
+
+    def probe_video_codec(self):
+        vinfo = self.sh('vainfo --display drm --device /dev/dri/renderD128 2>&1', log=False)[1]
+        low = vinfo.lower()
+        need_dec = {'H264': 'h264' in low, 'HEVC': 'hevc' in low, 'VP9': 'vp9' in low}
+        enc = 'EncSlice' in vinfo
+        ev = ['vainfo ' + ('ok' if vinfo else 'missing') + f'; decode {need_dec}; encode={enc}']
+        missing = [f'{k} decode' for k, v in need_dec.items() if not v]
+        if not enc:
+            missing.append('H.264/H.265 hardware encode (EncSlice)')
+        if not any(need_dec.values()):
+            status = 'fail'
+        elif missing:
+            status = 'partial'
+        else:
+            status = 'ok'
+        return self.result(status, ev, missing, vainfo=trunc(vinfo, 5000), manual='需播放/编码实际验证；Iris V4L2 已存在。')
+
+    def probe_camera(self):
+        vdev = self.glob('/dev/video*')
+        media = self.glob('/dev/media*')
+        apps = self.present(['gnome-snapshot', 'cheese', 'gnome-camera'])
+        ipa = self.present(['libcamera-ipa', 'libcamera0.7', 'gstreamer1.0-libcamera'])
+        pipe = self.sh('wpctl status 2>&1 | grep -iE "camera|libcamera" | head -10', log=False)[1].strip()
+        dmesg = self.grep_dmesg(r'sc820|sc1300|camera|csiphy|cci|vfe', 20)
+        ev = [f'/dev/video*: {len(vdev)}; /dev/media*: {len(media)}',
+              'camera packages: ' + (', '.join(ipa) or 'none'),
+              'apps: ' + (', '.join(apps) or 'none')]
+        if dmesg:
+            ev.append('dmesg: ' + dmesg[-1])
+        missing = []
+        if not vdev:
+            missing.append('/dev/video* camera nodes')
+        if not ipa:
+            missing.append('libcamera/IPA stack')
+        if not apps:
+            missing.append('camera app (gnome-snapshot/cheese)')
+        if not vdev:
+            status = 'fail'
+        elif not ipa or not apps:
+            status = 'partial'
+        else:
+            status = 'ok'
+        return self.result(status, ev, missing, apps=apps, ipa=ipa, pipewire=pipe, dmesg=dmesg[-10:],
+                           manual='前后摄预览/拍照、对焦/AWB 需人工；Ubuntu 也仅 partial（AWB/暗角/暗光）。')
+
+    def probe_flashlight(self):
+        leds = {}
+        for d in self.glob('/sys/class/leds/*'):
+            leds[os.path.basename(d)] = {'max_brightness': self.read(f'{d}/max_brightness'),
+                                         'brightness': self.read(f'{d}/brightness')}
+        torch = [k for k in leds if re.search(r'torch|flash|led[:_-]?[0-9]|camera', k, re.I)]
+        ev = ['LEDs: ' + (', '.join(leds) or 'none')]
+        if not torch:
+            return self.result('unknown', ev, ['torch/flash LED'], note='可能未注册 LED；查 dmesg/驱动。')
+        return self.result('ok', ev, [], leds=leds, manual='快捷设置开关/调光需人工确认。')
+
+    def probe_auto_rotate(self):
+        iio = self.iio()
+        proxy = self.unit('iio-sensor-proxy.service')
+        units = {u: self.unit(u) for u in ['erhai-sensors-rpcd.service',
+                                           'erhai-sensors-gate.service',
+                                           'erhai-sensors-import-persist.service',
+                                           'iio-sensor-proxy.service']}
+        j = self.sh('journalctl -b -u erhai-sensors-import-persist.service -u erhai-sensors-gate.service -u erhai-sensors-rpcd.service -u iio-sensor-proxy.service --no-pager -l 2>&1 | tail -60', log=False)[1].strip()
+        persist = self.sh('ls -l /dev/disk/by-partlabel/persist 2>&1; ls -la /var/lib/erhai/sensors 2>&1; ls -la /var/lib/erhai/sensors/persist/registry 2>&1 | head -10; cat /run/erhai-sensors-persist.log 2>&1 | tail -20', log=False)[1].strip()
+        acc = [d for d in iio if any('anglvel' in a or 'accel' in a for a in d['attrs'])]
+        ev = [f'iio devices: {len(iio)}', f'accelerometer/gyro devices: {len(acc)}',
+              'iio-sensor-proxy: ' + proxy, 'sensors units: ' + ', '.join(f'{k}={v}' for k, v in units.items())]
+        if not acc:
+            return self.result('fail', ev, ['accelerometer iio device'],
+                               iio=iio, proxy=proxy, units=units, journal=j, persist=persist)
+        if proxy != 'active':
+            return self.result('partial', ev, ['iio-sensor-proxy active'], iio=iio, proxy=proxy, units=units, journal=j, persist=persist)
+        return self.result('ok', ev, [], iio=iio, proxy=proxy, units=units, journal=j, persist=persist, manual='旋转四方向/键盘吸附固定方向需人工确认。')
+
+    def probe_auto_brightness(self):
+        iio = self.iio()
+        als = [d for d in iio if any('illuminance' in a for a in d['attrs'])]
+        proxy = self.unit('iio-sensor-proxy.service')
+        ev = [f'ALS iio devices: {len(als)}', 'iio-sensor-proxy: ' + proxy]
+        if not als:
+            return self.result('fail', ev, ['ambient light iio device'], iio=iio)
+        if proxy != 'active':
+            return self.result('partial', ev, ['iio-sensor-proxy active'], iio=iio)
+        return self.result('ok', ev, [], iio=iio, proxy=proxy, manual='GNOME 设置开启自动亮度后确认；Ubuntu 用原厂曲线。')
+
+    def probe_compass_gyro(self):
+        iio = self.iio()
+        mag = [d for d in iio if any('magn' in a for a in d['attrs'])]
+        gyro = [d for d in iio if any('anglvel' in a for a in d['attrs'])]
+        proxy = self.unit('iio-sensor-proxy.service')
+        ev = [f'magnetometer: {len(mag)}; gyro: {len(gyro)}; iio-sensor-proxy: {proxy}']
+        if not mag and not gyro:
+            return self.result('fail', ev, ['magnetometer/gyro iio device'])
+        return self.result('ok' if proxy == 'active' else 'partial', ev,
+                           [] if proxy == 'active' else ['iio-sensor-proxy active'],
+                           iio=iio, proxy=proxy, manual='D-Bus 航向/角速度与挂起恢复需人工；erhai-sensors-import-persist 失败时查 Android persist registry。')
+
+    def probe_proximity(self):
+        iio = self.iio()
+        prox = [d for d in iio if any('proximity' in a for a in d['attrs'])]
+        return self.result('unknown', [f'proximity iio devices: {len(prox)}',
+                                       'Ubuntu 也不支持（DSP 不发布，libssc 无 SAR）'], ['not supported on this hardware'])
+
+    def probe_cover_hall(self):
+        devs = self.find_inputs(r'hall', r'cover', r'gpio-keys', r'gpio_keys')
+        dmesg = self.grep_dmesg(r'hall|cover|gpio-keys|gpio_keys', 15)
+        names = sorted({d.get('name', '') for d in devs})
+        ev = [f'hall/gpio input devices: {", ".join(names) or "none"}']
+        if dmesg:
+            ev.append('dmesg: ' + dmesg[-1])
+        return self.result('ok' if devs else 'unknown', ev, [] if devs else ['hall/gpio-keys input device'],
+                           manual='合盖休眠、开盖唤醒、合盖忽略触摸需人工；开盖状态进入的休眠不因合盖唤醒（Ubuntu 行为）。')
+
+    def probe_power_key(self):
+        devs = self.find_inputs(r'gpio-keys', r'gpio_keys', r'pmic', r'pon', r'power')
+        names = sorted({d.get('name', '') for d in devs})
+        return self.result('ok' if devs else 'unknown', [f'power-key input devices: {", ".join(names) or "none"}'],
+                           [] if devs else ['power-key input device'], manual='按电源键确认锁屏/动作；GNOME 默认锁屏。')
+
+    def probe_volume_keys(self):
+        devs = self.find_inputs(r'gpio-keys', r'gpio_keys', r'pmic', r'pon', r'volume')
+        names = sorted({d.get('name', '') for d in devs})
+        return self.result('ok' if devs else 'unknown', [f'volume-key input devices: {", ".join(names) or "none"}'],
+                           [] if devs else ['volume-key input device'], manual='按音量上/下键确认 KEY_VOLUMEUP/KEY_VOLUMEDOWN。')
+
+    def probe_thermal(self):
+        zones = self.glob('/sys/class/thermal/thermal_zone*')
+        cpuf = self.glob('/sys/devices/system/cpu/cpufreq/policy*')
+        sensors = self.sh('sensors 2>&1 | head -30', log=False)[1].strip()
+        tuned = self.unit('tuned.service')
+        ev = [f'thermal zones: {len(zones)}; cpufreq policies: {len(cpuf)}; tuned: {tuned}']
+        if sensors:
+            ev.append('sensors: ' + sensors.splitlines()[0])
+        status = 'ok' if zones and cpuf else ('partial' if zones or cpuf else 'fail')
+        return self.result(status, ev, [] if zones and cpuf else ['thermal zone or cpufreq policy'],
+                           sensors=sensors, tuned=tuned,
+                           manual='持续负载温控/机身温度管理需人工；Ubuntu 也只 partial。')
+
+    def probe_battery_info(self):
+        ps = {}
+        for d in self.glob('/sys/class/power_supply/*'):
+            ps[os.path.basename(d)] = {k: self.read(f'{d}/{k}') for k in ['type', 'capacity', 'status', 'energy_now', 'power_now', 'voltage_now']}
+        up = self.sh('upower -d 2>/dev/null | grep -iE "battery|capacity|energy|time to|percentage|model" | head -25', log=False)[1].strip()
+        batt = [k for k, v in ps.items() if v.get('type', '').strip().lower() == 'battery']
+        ev = [f'battery supplies: {", ".join(batt) or "none"}']
+        if up:
+            ev.append('upower: ' + up.splitlines()[0])
+        if not batt:
+            return self.result('fail', ev, ['battery power_supply'], supplies=ps)
+        return self.result('ok' if up else 'partial', ev, [] if up else ['UPower battery output'],
+                           supplies=ps, upower=up, manual='电量/容量/剩余时间字段需人工核对。')
+
+    def probe_charging(self):
+        ps = {}
+        for d in self.glob('/sys/class/power_supply/*'):
+            ps[os.path.basename(d)] = {k: self.read(f'{d}/{k}') for k in ['type', 'online', 'status', 'charge_type', 'current_now', 'voltage_now', 'power_now', 'capacity']}
+        typec = self.glob('/sys/class/typec/port*')
+        dmesg = self.grep_dmesg(r'battmgr|sc8547|charge|typec|ucsi|pmic|vbus', 25)
+        svc = self.unit('tablet-charge-events.service')
+        ev = [f'power supplies: {", ".join(ps) or "none"}', f'typec ports: {len(typec)}; charge-event service: {svc}']
+        if dmesg:
+            ev.append('dmesg: ' + dmesg[-1])
+        if not ps:
+            return self.result('fail', ev, ['power_supply devices'], dmesg=dmesg[-10:])
+        return self.result('unknown', ev, ['charger/charging protocol confirmation (manual)'],
+                           supplies=ps, dmesg=dmesg[-10:], typec=typec,
+                           manual='插 SUPERVOOC/PPS/PD/QC 充电器，观察充电协议/功率/锁屏合盖充电行为；不要自动改充电状态。')
+
+    def probe_suspend_resume(self):
+        mem = self.read('/sys/power/mem_sleep')
+        state = self.read('/sys/power/state')
+        log = self.sh('journalctl -b --no-pager 2>/dev/null | grep -iE "PM: suspend|suspend entry|suspend exit|s2idle|resume" | tail -20', log=False)[1].strip()
+        cfg = self.sh('systemctl cat sleep.target suspend.target hibernate.target 2>/dev/null | head -30', log=False)[1].strip()
+        ev = [f'mem_sleep: {mem or "unknown"}; state: {state or "unknown"}']
+        if log:
+            ev.append('last suspend: ' + log.splitlines()[-1])
+        return self.result('unknown', ev, ['actual suspend/resume confirmation (manual; not run by collector)'],
+                           mem_sleep=mem, state=state, journal=log, manual='手动执行 systemctl suspend，验证开盖/电源键/RTC 唤醒；不要自动执行。')
+
+    def probe_rtc(self):
+        rtc = self.glob('/sys/class/rtc/rtc*')
+        hw = self.sh('hwclock -r 2>&1', log=False)[1].strip()
+        td = self.sh('timedatectl 2>&1 | head -20', log=False)[1].strip()
+        timesync = self.unit('systemd-timesyncd.service')
+        chrony = self.unit('chrony.service')
+        ev = [f'rtc devices: {", ".join(os.path.basename(x) for x in rtc) or "none"}',
+              'hwclock: ' + (hw or 'unavailable'), f'timesync: timesyncd={timesync} chrony={chrony}']
+        if self.pkg('chrony') or self.pkg('systemd-timesyncd'):
+            ev.append('time sync package present')
+        if not rtc:
+            return self.result('fail', ev, ['RTC device'])
+        # Debian's minimal rootfs may not ship hwclock(8); timedatectl/rtc0
+        # are enough evidence that the PMIC RTC is present. Missing hwclock is
+        # noted, not treated as a hardware gap (install util-linux-extra if the
+        # command itself is wanted).
+        readable = bool(hw and 'not found' not in hw.lower() and 'hwclock' not in hw.lower())
+        status = 'ok' if (readable or td) else 'partial'
+        missing = []
+        return self.result(status, ev, missing,
+                           hwclock=hw, timedatectl=td, manual='强制复位后 RTC 丢失/联网校准/NTS 需人工。')
+
+    def probe_snap_apps(self):
+        snap = self.pkg('snapd'); cmd = self.which('snap')
+        return self.result('unknown', [f'snapd: {snap or "absent"}; snap: {cmd or "absent"}',
+                                       'Ubuntu-only: snapd/AppArmor/erhai-snap-graphics/piano-snap-graphics'],
+                           ['Ubuntu snap stack (not a parity target)'],
+                           note='Ubuntu-only；Debian 不装 snapd。')
+
+    def probe_waydroid(self):
+        cmd = self.which('waydroid'); svc = self.unit('waydroid-container.service') if cmd else 'absent'
+        data = self.exists('/var/lib/waydroid')
+        binder = self.read('/proc/filesystems')
+        return self.result('ok' if cmd and data else ('partial' if cmd else 'unknown'),
+                           [f'waydroid cmd: {cmd or "absent"}; service: {svc}; /var/lib/waydroid: {data}',
+                            'binder in /proc/filesystems: ' + ('yes' if 'binder' in binder else 'no')],
+                           [] if cmd and data else ['waydroid installation (optional)'],
+                           manual='Ubuntu 也仅 partial；可选移植，非硬件 parity 必需。')
+
+    def probe_gunyahvm(self):
+        cmd = self.which('gunyahvm'); cas = self.present(['libcasilda-1.0', 'gir1.2-casilda-1.0', 'gunyahvm'])
+        dev = self.exists('/dev/gunyah')
+        return self.result('unknown', [f'gunyahvm: {cmd or "absent"}; packages: {", ".join(cas) or "none"}; /dev/gunyah: {dev}',
+                                       'Ubuntu-only: GunyahVM/libcasilda'],
+                           ['Ubuntu GunyahVM (not a parity target)'],
+                           note='project/Ubuntu 专属，不移植。')
+
+    def probe_hw_monitor(self):
+        alternatives = self.present(['gnome-system-monitor', 'lm-sensors', 'mission-center', 'resources'])
+        return self.result('ok' if alternatives else 'unknown',
+                           ['monitor tools: ' + (', '.join(alternatives) or 'none'),
+                            'Ubuntu Resources 为 Ubuntu-only；Debian 用 gnome-system-monitor/lm-sensors 等价替代'],
+                           [] if alternatives else ['any hardware-monitor tool'],
+                           manual='CPU/GPU/电池/温度读数需人工打开确认。')
+
+    def all_probes(self):
+        ids = [
+            'system-update', 'boot-storage', 'display', 'touch', 'gpu', 'brightness',
+            'pogo-keyboard', 'input-method', 'stylus', 'pen-charge', 'wifi', 'bluetooth',
+            'usb-gadget', 'usb-host', 'usb-storage', 'external-display', 'dp-audio',
+            'mic', 'speaker', 'usb-c-analog-audio', 'video-playback', 'video-codec',
+            'camera', 'flashlight', 'auto-rotate', 'auto-brightness', 'compass-gyro',
+            'proximity', 'cover-hall', 'power-key', 'volume-keys', 'thermal',
+            'battery-info', 'charging', 'suspend-resume', 'rtc', 'snap-apps',
+            'waydroid', 'gunyahvm', 'hw-monitor',
+        ]
+        out = {}
+        for fid in ids:
+            fn = getattr(self, 'probe_' + fid.replace('-', '_'), None)
+            t0 = time.time()
+            if fn is None:
+                out[fid] = self.result('unknown', ['no probe implemented'])
+            else:
+                try:
+                    out[fid] = fn()
+                except Exception as e:  # never abort the whole report
+                    out[fid] = self.result('unknown', [f'probe error: {e}'])
+            out[fid]['probe_seconds'] = round(time.time() - t0, 2)
+            print(f'  {fid:22s} {out[fid]["status"]}', flush=True)
+        return out
+
+    def extra_diags(self):
+        res = {}
+        for name, script, outname, timeout in [
+            ('gpu', 'erhai-gpu-diag', 'gpu-diag.txt', 180),
+            ('bt', 'erhai-bt-diag', 'bt-diag.txt', 120),
+        ]:
+            path = self.which(script)
+            if not path:
+                res[name] = 'not installed'
+                continue
+            target = self.out / outname
+            rc, out = self.sh(f'timeout {timeout} {path} {target}', timeout=timeout + 10)
+            res[name] = {'script': path, 'output': str(target), 'rc': rc,
+                         'present': target.exists() and target.stat().st_size > 0}
+            print(f'  extra {name}: {res[name]}', flush=True)
+        return res
+
+def main():
+    ap = argparse.ArgumentParser(description='Collect erhai Debian hardware compatibility evidence')
+    ap.add_argument('--out', default=str(DEFAULT_OUT), help='output directory')
+    ap.add_argument('--matrix', default=None, help='compatibility matrix JSON (default /usr/share/erhai-dualboot/compat/matrix.json)')
+    ap.add_argument('--quick', action='store_true', help='skip slow probes (gst-inspect/vulkan/glx/extra diags)')
+    ap.add_argument('--allow-nonroot', action='store_true', help='run partially without root (debug/tests)')
+    ap.add_argument('--no-extra', action='store_true', help='do not invoke erhai-gpu-diag/erhai-bt-diag')
+    ap.add_argument('--no-report', action='store_true', help='only collect facts, do not run erhai-compat-report')
+    ap.add_argument('--version', action='version', version=f'%(prog)s {VERSION}')
+    a = ap.parse_args()
+    if os.geteuid() != 0 and not a.allow_nonroot:
+        sys.exit('erhai-hw-diag: must run as root (sudo erhai-hw-diag); use --allow-nonroot for a partial run')
+    out = Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
+    try:
+        out.chmod(0o755)
+    except PermissionError:
+        pass
+    mx = a.matrix
+    if not mx:
+        for cand in [DEFAULT_MATRIX,
+                     Path(__file__).resolve().parent / 'compat' / 'matrix.json',
+                     Path(__file__).resolve().parent.parent / 'compat' / 'matrix.json',
+                     Path(__file__).resolve().parent.parent / 'share' / 'erhai-dualboot' / 'compat' / 'matrix.json']:
+            if cand.exists():
+                mx = str(cand)
+                break
+    ctx = Ctx(out, quick=a.quick, allow_nonroot=a.allow_nonroot, matrix=mx)
+    print(f'erhai-hw-diag {VERSION}: collecting into {out}')
+    base = ctx.baseline()
+    print('  baseline done; probing features...')
+    facts = ctx.all_probes()
+    extras = {} if (a.quick or a.no_extra) else ctx.extra_diags()
+    doc = {
+        'schema': 1,
+        'collector': f'erhai-hw-diag {VERSION}',
+        'collected_at': base['collected_at'],
+        'root': ctx.root,
+        'quick': a.quick,
+        'matrix': str(ctx.matrix),
+        'baseline': base,
+        'features': facts,
+        'extra_diags': extras,
+    }
+    (out / 'facts.json').write_text(json.dumps(doc, ensure_ascii=False, indent=2) + '\n')
+    print(f'facts: {out / "facts.json"}')
+    if not a.no_report:
+        analyzer = shutil.which('erhai-compat-report')
+        if not analyzer:
+            here = Path(__file__).resolve().parent / 'erhai-compat-report'
+            if here.exists():
+                analyzer = str(here)
+        if analyzer:
+            args = [analyzer, '--facts', str(out / 'facts.json'), '--out-dir', str(out)]
+            if ctx.matrix and Path(ctx.matrix).exists():
+                args += ['--matrix', str(ctx.matrix)]
+            p = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            print(p.stdout.decode('utf-8', 'replace'))
+            (out / 'analyzer.log').write_bytes(p.stdout)
+        else:
+            print('erhai-compat-report not found; facts collected only')
+    # tar for transfer (exclude tar itself)
+    tar = out.parent / (out.name + '.tar.gz')
+    with tarfile.open(tar, 'w:gz') as tf:
+        for p in sorted(out.rglob('*')):
+            if p.is_file():
+                tf.add(p, arcname=str(Path(out.name) / p.relative_to(out)))
+    print(f'tar: {tar} ({tar.stat().st_size} bytes)')
+    print(f'done. Send {tar} plus {out / "report.md"} if present.')
+
+if __name__ == '__main__':
+    main()

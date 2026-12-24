@@ -1,0 +1,9 @@
+# Skyward second-system manifest for Debian 13 (trixie) on OnePlus Pad 2 Pro (erhai).
+# The boot stack is the Ubuntu 7.4.0-rc2-erhai kernel from the provided setup
+# image (unchanged kernel bytes) with the mainline erhai DTB in vendor_boot.
+id = "debian"
+name = "Debian 13"
+version = "13 (trixie)"
+filesystem = "ext4"
+init = "/sbin/init"
+minimum = 8000000000

@@ -1,0 +1,132 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
+"""Extract the Android boot set Skyward saved in its userdata store.
+
+Skyward keeps the installed (Android) system's boot set in an area of the
+userdata partition and records it in /metadata/skyward/systems.toml:
+  [saved] entry + boot/init_boot/vendor_boot SHA-256
+  [store] area.extents (physical userdata offsets) + partition sizes
+  [system] the Debian second system (not extracted here)
+This tool reads the saved Android boot.img, init_boot.img and vendor_boot.img
+straight from userdata (no Android filesystem, no FBE key, no mount needed),
+verifies them against [saved], and writes a directory usable by
+`skyward-to-android --from DIR`. dtbo is not managed by Skyward and is not
+in the store; leave the installed dtbo untouched.
+
+Usage: skyward-store-extract [--state PATH] [--userdata PATH] [--out DIR]
+Exit codes: 0 ok, 2 usage/state, 3 store/read/verify failure.
+"""
+import argparse, hashlib, os, sys, tomllib
+from pathlib import Path
+
+HEADER = 4096
+MAGIC = b"SKYWARD AREA\x00\x00\x00\x01"
+NAMES = ("boot", "init_boot", "vendor_boot")
+CHUNK = 1 << 20
+
+def die(code, msg):
+    print(f"skyward-store-extract: error: {msg}", file=sys.stderr)
+    raise SystemExit(code)
+
+def read_at(fd, off, n):
+    out = bytearray()
+    while len(out) < n:
+        b = os.pread(fd, min(CHUNK, n - len(out)), off + len(out))
+        if not b:
+            raise OSError(f"short read at offset {off + len(out)}")
+        out += b
+    return bytes(out)
+
+def pieces(extents, start, length):
+    """Map logical area bytes [start, start+length) to physical extents."""
+    out = []
+    at = 0
+    end = start + length
+    for off, ln in extents:
+        lo, hi = max(start, at), min(end, at + ln)
+        if lo < hi:
+            out.append((off + (lo - at), hi - lo))
+        at += ln
+    if at < end:
+        die(3, f"store area extents cover {at} bytes, need {end}")
+    return out
+
+def read_area(fd, extents, start, length):
+    buf = bytearray()
+    for off, ln in pieces(extents, start, length):
+        b = read_at(fd, off, ln)
+        buf += b
+    return bytes(buf)
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--state", default="/metadata/skyward/systems.toml")
+    ap.add_argument("--userdata", default="/dev/block/by-name/userdata")
+    ap.add_argument("--out", required=True)
+    a = ap.parse_args()
+
+    try:
+        st = tomllib.loads(Path(a.state).read_text())
+    except Exception as e:
+        die(2, f"cannot read state {a.state}: {e}")
+    store, saved = st.get("store"), st.get("saved")
+    if not isinstance(store, dict) or not isinstance(saved, dict):
+        die(2, f"{a.state}: no [store] or [saved]")
+    area = store.get("area")
+    if not isinstance(area, dict):
+        die(2, "state has no [store.area]")
+    try:
+        extents = [(int(x[0]), int(x[1])) for x in area["extents"]]
+        asize = int(area["size"])
+        entry = int(saved["entry"])
+        sizes = {n: int(store[n]) for n in NAMES}
+        wants = {n: str(saved[n]) for n in NAMES}
+    except (KeyError, TypeError, ValueError, IndexError) as e:
+        die(2, f"state is missing store/saved fields: {e}")
+    if not extents or any(o < 0 or l <= 0 for o, l in extents):
+        die(2, "state has empty or invalid store extents")
+    if entry < 0 or any(s <= 0 for s in sizes.values()):
+        die(2, "invalid saved entry or store sizes")
+    entry_size = sum(sizes.values())
+    base = HEADER + entry * entry_size
+    if base + entry_size > asize:
+        die(3, f"store entry {entry} at {base} runs past area size {asize}")
+
+    try:
+        ufd = os.open(a.userdata, os.O_RDONLY | os.O_CLOEXEC)
+    except OSError as e:
+        die(3, f"cannot open {a.userdata}: {e}")
+    try:
+        hdr = read_area(ufd, extents, 0, HEADER)
+        if hdr[:16] != MAGIC:
+            die(3, "userdata store header magic does not match (state stale or wrong partition)")
+        if int.from_bytes(hdr[32:40], "little") != asize:
+            die(3, "userdata store header size does not match state (state stale)")
+        out = Path(a.out)
+        out.mkdir(parents=True, exist_ok=True)
+        at = base
+        rows = []
+        for n in NAMES:
+            nbytes = sizes[n]
+            data = read_area(ufd, extents, at, nbytes)
+            at += nbytes
+            got = hashlib.sha256(data).hexdigest()
+            if got != wants[n]:
+                die(3, f"{n}: SHA-256 {got} does not match saved {wants[n]} (store damaged or state stale)")
+            p = out / f"{n}.img"
+            tmp = p.with_suffix(".img.tmp")
+            tmp.write_bytes(data)
+            os.chmod(tmp, 0o644)
+            os.replace(tmp, p)
+            rows.append((n, nbytes, got))
+            print(f"extracted {p} ({nbytes} bytes, sha256 {got})")
+        (out / "SHA256SUMS").write_text("".join(f"{h}  {n}.img\n" for n, _, h in rows))
+        os.chmod(out / "SHA256SUMS", 0o644)
+        print(f"store entry {entry} from {a.userdata} -> {out} (dtbo not in store; left untouched)")
+    except OSError as e:
+        die(3, f"read {a.userdata}: {e}")
+    finally:
+        os.close(ufd)
+
+if __name__ == "__main__":
+    main()

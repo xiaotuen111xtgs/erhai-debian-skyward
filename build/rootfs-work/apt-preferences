@@ -1,0 +1,9 @@
+Explanation: erhai Debian rootfs: Mesa 26.1.6 from trixie-backports (Adreno 830 / freedreno a8xx)
+Package: libgl1-mesa-dri libegl-mesa0 libgbm1 libglx-mesa0 mesa-libgallium mesa-vulkan-drivers mesa-va-drivers
+Pin: version 26.1.6-1~bpo13+1
+Pin-Priority: 990
+
+Explanation: erhai Debian rootfs: PipeWire 1.6 / WirePlumber 0.5.12 / libcamera 0.7+0.8 from trixie-backports
+Package: pipewire libpipewire-0.3-0t64 libpipewire-0.3-modules libpipewire-0.3-common pipewire-bin pipewire-audio pipewire-pulse pipewire-alsa pipewire-libcamera pipewire-system-services gstreamer1.0-pipewire wireplumber wireplumber-system-services libwireplumber-0.5-0 libspa-0.2-modules libspa-0.2-bluetooth libspa-0.2-libcamera libcamera0.7 libcamera0.8 libcamera-ipa libcamera-tools libcamera-v4l2 gstreamer1.0-libcamera
+Pin: release n=trixie-backports
+Pin-Priority: 990

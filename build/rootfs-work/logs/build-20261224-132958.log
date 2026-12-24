@@ -1,0 +1,33 @@
+[erhai-rootfs] start 2026-12-24T13:29:58+08:00; workdir=/home/deepseekharness/debianforerhai/build/rootfs-work rootfs=/home/deepseekharness/debianforerhai/build/debian-rootfs
+[erhai-rootfs] logs: build=/home/deepseekharness/debianforerhai/build/rootfs-work/logs/build-20261224-132958.log mmdebstrap=/home/deepseekharness/debianforerhai/build/rootfs-work/logs/mmdebstrap.log
+[erhai-rootfs] free disk under /home/deepseekharness/debianforerhai/build: 54 GiB
+[erhai-rootfs] package list: 170 explicit entries from packages.list
+[erhai-rootfs] starting mmdebstrap mmdebstrap 1.5.7 at 2026-12-24T13:29:58+08:00
+[erhai-rootfs] command: mmdebstrap --mode=root --arch=arm64 --variant=apt --components=main,contrib,non-free-firmware --include=<170 pkgs> trixie /home/deepseekharness/debianforerhai/build/debian-rootfs http://deb.debian.org/debian
+I: arm64 cannot be executed natively, but transparently using qemu-user binfmt emulation
+I: finding correct signed-by value...
+I: automatically chosen format: directory
+I: running --setup-hook directly: /home/deepseekharness/debianforerhai/build/rootfs-work/hooks/setup.sh /home/deepseekharness/debianforerhai/build/debian-rootfs
+[erhai-rootfs:setup] installing /etc/apt/sources.list (trixie, updates, security, backports)
+[erhai-rootfs:setup] installing apt pinning (mesa 26.1.6 + pipewire/wireplumber/libcamera backports)
+[erhai-rootfs:setup] setup hook done
+I: running apt-get update...
+I: downloading packages with apt...
+I: extracting archives...
+I: installing essential packages...
+I: installing remaining packages inside the chroot...
+I: running --customize-hook directly: /home/deepseekharness/debianforerhai/build/rootfs-work/hooks/customize.sh /home/deepseekharness/debianforerhai/build/debian-rootfs
+[erhai-rootfs:customize] hostname erhai-debian and /etc/hosts
+[erhai-rootfs:customize] locales: generating en_US.UTF-8 and zh_CN.UTF-8
+Generating locales (this might take a while)...
+  en_US.UTF-8... done
+  zh_CN.UTF-8... done
+Generation complete.
+env: ‘/usr/bin/update-locale’: No such file or directory
+E: setup failed: E: command failed: /home/deepseekharness/debianforerhai/build/rootfs-work/hooks/customize.sh
+W: hooklistener errored out: E: received eof on socket
+
+I: main() received signal PIPE: waiting for setup...
+E: mmdebstrap failed to run
+[erhai-rootfs] mmdebstrap finished with rc=25 at 2026-12-24T13:47:32+08:00
+[erhai-rootfs] ERROR: mmdebstrap failed (rc=25); see /home/deepseekharness/debianforerhai/build/rootfs-work/logs/mmdebstrap.log

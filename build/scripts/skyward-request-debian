@@ -1,0 +1,388 @@
+#!/system/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# skyward-request-debian -- Android-side helper to ask Skyward to switch to
+# the Debian system on the next recovery start.
+#
+# Writes a bootloader control block to misc:
+#   command  = "boot-recovery"                       (bytes 0..31)
+#   recovery = "recovery\n--switch_system=debian\n"  (bytes 64..831)
+# then reboots into recovery. Skyward's recovery reads --switch_system=<id>
+# and writes the Debian boot set into the active slot. This is the same
+# request the Skyward UI's Dual boot page makes, usable from an adb root
+# shell or KernelSU without touching the UI.
+#
+# The 2048-byte BCB is read back and verified before rebooting; status,
+# stage, reserved and everything after byte 2048 in misc are preserved.
+#
+# Requirements: root on Android (adb root or KernelSU su). The id must match
+# the Debian system installed by Skyward (default: debian).
+#
+# If the ROM's init rewrites the BCB when rebooting to recovery, use
+# --no-reboot and enter recovery by a path that leaves misc alone (for
+# example fastboot reboot recovery), or try --reboot-mode normal and let the
+# bootloader read the pending BCB.
+#
+# On the host this script is a plain sh script; run it with `sh
+# skyward-request-debian --dev-dir DIR ...` for tests.
+
+set -u
+
+PROG=skyward-request-debian
+TARGET_ID=debian
+DEV_DIR=
+MISC_OVERRIDE=
+DRY_RUN=0
+NO_REBOOT=0
+REBOOT_MODE=recovery
+TMPWORK=
+MISC=
+BCB_SIZE=2048
+BCB_COMMAND_LEN=32
+BCB_RECOVERY_OFFSET=64
+BCB_RECOVERY_LEN=768
+
+usage() {
+	cat <<'EOF'
+Usage: skyward-request-debian [OPTIONS]
+
+Write a bootloader control block to misc requesting Skyward recovery switch
+to the Debian system, then reboot into recovery.
+
+Options:
+  --id ID              Skyward system id to switch to (default: debian)
+  --dev-dir DIR        read/write misc as DIR/misc (plain file fixture); no
+                       real partition access and no host reboot
+  --misc PATH          use this misc node or fixture file instead of resolving
+                       /dev/block/by-name/misc
+  --reboot-mode MODE   recovery (default): svc power reboot recovery, so the
+                       ABL starts the recovery (Skyward); normal: plain
+                       reboot, relying on the ABL reading the BCB command.
+                       Existing BCB command/args are preserved by current
+                       AOSP init on reboot recovery; old init versions may
+                       rewrite them, in which case use --no-reboot or normal.
+  --no-reboot          write and verify the BCB, then stop
+  --dry-run            show current/planned BCB; write nothing, no reboot
+  -h, --help           show this help
+
+Exit codes:
+  0  success (including a requested --no-reboot / --dry-run)
+  1  usage or setup error (including not running as root)
+  3  misc missing/unreadable/too small; nothing written
+  4  BCB write or read-back verification failed
+  5  BCB written and verified, but the reboot command failed
+EOF
+}
+
+cleanup() {
+	if [ -n "${TMPWORK:-}" ] && [ -d "$TMPWORK" ]; then
+		rm -rf "$TMPWORK"
+	fi
+	TMPWORK=
+}
+trap cleanup EXIT
+trap 'exit 130' HUP INT
+trap 'exit 143' TERM
+
+fail() {
+	fail_code=$1
+	shift
+	printf '%s: error: %s\n' "$PROG" "$*" >&2
+	exit "$fail_code"
+}
+
+log() { printf '%s: %s\n' "$PROG" "$*"; }
+
+need_arg() {
+	[ "$2" -ge 2 ] && [ -n "$3" ] || fail 1 "$1 needs a value"
+}
+
+# True when the two files are byte-identical (cmp if present, else sha256sum).
+files_equal() {
+	if command -v cmp >/dev/null 2>&1 && cmp -s "$1" "$2" 2>/dev/null; then
+		return 0
+	fi
+	fe_a=$(sha256sum "$1" 2>/dev/null | cut -d' ' -f1)
+	fe_b=$(sha256sum "$2" 2>/dev/null | cut -d' ' -f1)
+	[ -n "$fe_a" ] && [ "$fe_a" = "$fe_b" ]
+}
+
+# Print a NUL-terminated field of a BCB buffer: field <file> <offset> <len>.
+bcb_field() {
+	dd if="$1" bs=1 skip="$2" count="$3" 2>/dev/null |
+		tr '\0' '\n' | awk 'NF == 0 { exit } { print }'
+}
+
+# Reboot into recovery (or normally). Honours SKYWARD_REBOOT_CMD for tests
+# and skips reboot under --dev-dir unless that override is explicitly set.
+reboot_device() {
+	if [ "${DRY_RUN:-0}" = 1 ]; then
+		log "dry-run: would reboot${1:+ ($1)}"
+		return 0
+	fi
+	if [ "${NO_REBOOT:-0}" = 1 ]; then
+		log "not rebooting (--no-reboot)"
+		return 0
+	fi
+	if [ -n "${SKYWARD_REBOOT_CMD:-}" ]; then
+		log "rebooting via SKYWARD_REBOOT_CMD: $SKYWARD_REBOOT_CMD"
+		if sh -c "$SKYWARD_REBOOT_CMD"; then
+			return 0
+		fi
+		log "SKYWARD_REBOOT_CMD failed"
+		return 1
+	fi
+	if [ -n "$DEV_DIR" ]; then
+		log "dev-dir: reboot suppressed (host safety)"
+		return 0
+	fi
+	sync 2>/dev/null || true
+	if [ "$REBOOT_MODE" = normal ]; then
+		if command -v svc >/dev/null 2>&1 && svc power reboot; then
+			return 0
+		fi
+		if command -v setprop >/dev/null 2>&1 && setprop sys.powerctl reboot; then
+			return 0
+		fi
+	else
+		if command -v svc >/dev/null 2>&1 && svc power reboot recovery; then
+			return 0
+		fi
+		# Last resort: ask init for a recovery reboot through the property
+		# it handles. Current init keeps an already-written BCB command.
+		if command -v setprop >/dev/null 2>&1 && setprop sys.powerctl reboot,recovery; then
+			return 0
+		fi
+		if command -v svc >/dev/null 2>&1 && svc power reboot; then
+			return 0
+		fi
+	fi
+	if command -v reboot >/dev/null 2>&1; then
+		if [ "$REBOOT_MODE" = normal ]; then
+			reboot && return 0
+		else
+			reboot recovery && return 0
+		fi
+	fi
+	return 1
+}
+
+while [ $# -gt 0 ]; do
+	case $1 in
+		--id)
+			need_arg "$1" "$#" "${2:-}"
+			TARGET_ID=$2
+			shift
+			;;
+		--id=*)
+			TARGET_ID=${1#--id=}
+			;;
+		--dev-dir)
+			need_arg "$1" "$#" "${2:-}"
+			DEV_DIR=$2
+			shift
+			;;
+		--dev-dir=*)
+			DEV_DIR=${1#--dev-dir=}
+			;;
+		--misc)
+			need_arg "$1" "$#" "${2:-}"
+			MISC_OVERRIDE=$2
+			shift
+			;;
+		--misc=*)
+			MISC_OVERRIDE=${1#--misc=}
+			;;
+		--reboot-mode)
+			need_arg "$1" "$#" "${2:-}"
+			REBOOT_MODE=$2
+			shift
+			;;
+		--reboot-mode=*)
+			REBOOT_MODE=${1#--reboot-mode=}
+			;;
+		--no-reboot) NO_REBOOT=1 ;;
+		--dry-run)
+			DRY_RUN=1
+			NO_REBOOT=1
+			;;
+		-h | --help)
+			usage
+			exit 0
+			;;
+		--)
+			shift
+			break
+			;;
+		-*)
+			fail 1 "unknown option: $1 (see --help)"
+			;;
+		*)
+			fail 1 "unexpected argument: $1 (see --help)"
+			;;
+	esac
+	shift
+done
+[ $# -eq 0 ] || fail 1 "unexpected argument: $1 (see --help)"
+case $REBOOT_MODE in
+	recovery | normal) ;;
+	*) fail 1 "invalid --reboot-mode '$REBOOT_MODE' (expected recovery or normal)" ;;
+esac
+[ -n "$TARGET_ID" ] || fail 1 "--id must not be empty"
+[ "$TARGET_ID" != installed ] ||
+	fail 1 "--id installed would request Android; use skyward-to-android or the Skyward UI instead"
+case $TARGET_ID in
+	*[!A-Za-z0-9._-]*)
+		fail 1 "invalid --id '$TARGET_ID' (allowed: letters, digits, . _ -)"
+		;;
+esac
+if [ "${#TARGET_ID}" -gt 64 ]; then
+	fail 1 "invalid --id: longer than 64 characters"
+fi
+[ -z "$DEV_DIR" ] || [ -d "$DEV_DIR" ] || fail 1 "--dev-dir is not a directory: $DEV_DIR"
+
+# Root is needed to write misc on Android; fixtures run unprivileged.
+if [ -z "$DEV_DIR" ] && [ -z "$MISC_OVERRIDE" ] && [ "$(id -u)" != 0 ]; then
+	fail 1 "must run as root on Android (adb root or KernelSU su); use --dev-dir DIR for file fixtures"
+fi
+
+# Temporary work area: Android has /data/local/tmp, hosts have /tmp.
+TMP=${TMPDIR:-}
+if [ -z "$TMP" ] || [ ! -d "$TMP" ] || [ ! -w "$TMP" ]; then
+	TMP=
+	for cand in /data/local/tmp /tmp; do
+		if [ -d "$cand" ] && [ -w "$cand" ]; then
+			TMP=$cand
+			break
+		fi
+	done
+fi
+[ -n "$TMP" ] || fail 1 "no writable temporary directory (set TMPDIR or ensure /data/local/tmp is writable)"
+if command -v mktemp >/dev/null 2>&1; then
+	TMPWORK=$(mktemp -d "$TMP/skyward-request.XXXXXX" 2>/dev/null) || TMPWORK=
+fi
+if [ -z "$TMPWORK" ]; then
+	TMPWORK=$TMP/skyward-request.$$
+	( umask 077; mkdir "$TMPWORK" ) 2>/dev/null || fail 1 "cannot create a temporary directory under $TMP"
+fi
+umask 077 2>/dev/null || true
+
+# Resolve misc.
+if [ -n "$MISC_OVERRIDE" ]; then
+	MISC=$MISC_OVERRIDE
+elif [ -n "$DEV_DIR" ]; then
+	MISC=$DEV_DIR/misc
+else
+	for misc_base in /dev/block/by-name /dev/block/bootdevice/by-name /dev/disk/by-partlabel; do
+		if [ -e "$misc_base/misc" ]; then
+			MISC=$misc_base/misc
+			break
+		fi
+	done
+	if [ -z "${MISC:-}" ]; then
+		for misc_uevent in /sys/class/block/*/uevent; do
+			[ -e "$misc_uevent" ] || continue
+			grep -qx 'PARTNAME=misc' "$misc_uevent" 2>/dev/null || continue
+			misc_dir=${misc_uevent%/uevent}
+			MISC=/dev/${misc_dir##*/}
+			break
+		done
+	fi
+fi
+[ -n "${MISC:-}" ] || fail 3 "misc partition not found (looked under /dev/block/by-name, /dev/block/bootdevice/by-name and /sys/class/block)"
+[ -e "$MISC" ] || fail 3 "misc not found: $MISC"
+[ -r "$MISC" ] || fail 3 "misc is not readable: $MISC"
+
+# Read the current 2048-byte bootloader message.
+dd if="$MISC" of="$TMPWORK/pre" bs="$BCB_SIZE" count=1 2>/dev/null ||
+	fail 3 "cannot read the first $BCB_SIZE bytes of $MISC"
+pre_size=$(wc -c < "$TMPWORK/pre" 2>/dev/null | tr -d ' \t\r\n')
+[ "$pre_size" = "$BCB_SIZE" ] ||
+	fail 3 "short read from $MISC: got ${pre_size:-0} bytes, need $BCB_SIZE"
+
+cur_cmd=$(bcb_field "$TMPWORK/pre" 0 "$BCB_COMMAND_LEN")
+cur_msg=$(bcb_field "$TMPWORK/pre" "$BCB_RECOVERY_OFFSET" "$BCB_RECOVERY_LEN")
+cur_msg_oneline=$(printf '%s' "$cur_msg" | tr '\n' '|')
+log "misc: $MISC"
+log "current BCB: command='${cur_cmd:-<empty>}' recovery='${cur_msg_oneline:-<empty>}'"
+
+# Build the exact 2048-byte message: command at 0, recovery message at 64;
+# status, stage and reserved come from the current buffer unchanged.
+BCB_MSG="recovery
+--switch_system=$TARGET_ID
+"
+BCB_CMD=boot-recovery
+if [ "${#BCB_MSG}" -ge "$BCB_RECOVERY_LEN" ]; then
+	fail 1 "the recovery message does not fit in the $BCB_RECOVERY_LEN-byte field"
+fi
+cp "$TMPWORK/pre" "$TMPWORK/expected" || fail 1 "cannot create the expected BCB buffer"
+if ! dd if=/dev/zero of="$TMPWORK/expected" bs=1 seek=0 count="$BCB_COMMAND_LEN" conv=notrunc 2>/dev/null ||
+	! printf '%s' "$BCB_CMD" | dd of="$TMPWORK/expected" bs=1 seek=0 conv=notrunc 2>/dev/null ||
+	! dd if=/dev/zero of="$TMPWORK/expected" bs=1 seek="$BCB_RECOVERY_OFFSET" count="$BCB_RECOVERY_LEN" conv=notrunc 2>/dev/null ||
+	! printf '%s' "$BCB_MSG" | dd of="$TMPWORK/expected" bs=1 seek="$BCB_RECOVERY_OFFSET" conv=notrunc 2>/dev/null; then
+	fail 1 "could not build the expected BCB buffer"
+fi
+expected_size=$(wc -c < "$TMPWORK/expected" 2>/dev/null | tr -d ' \t\r\n')
+[ "$expected_size" = "$BCB_SIZE" ] ||
+	fail 1 "internal error: expected BCB is ${expected_size:-0} bytes, not $BCB_SIZE"
+log "planned BCB: command='$BCB_CMD' recovery='recovery|--switch_system=$TARGET_ID|' (2048-byte message; status/stage/reserved preserved)"
+
+if files_equal "$TMPWORK/pre" "$TMPWORK/expected"; then
+	already=1
+	log "misc already requests boot-recovery --switch_system=$TARGET_ID; no write needed"
+else
+	already=0
+	if [ -n "$cur_cmd" ]; then
+		[ "$cur_cmd" = "$BCB_CMD" ] ||
+			log "replacing existing bootloader command '$cur_cmd' (status/stage/reserved preserved)"
+	fi
+fi
+
+if [ "$DRY_RUN" = 1 ]; then
+	if [ "$already" = 1 ]; then
+		log "dry-run: BCB already set; nothing to write"
+	else
+		log "dry-run: would write the $BCB_SIZE-byte BCB to $MISC (command at 0, recovery message at $BCB_RECOVERY_OFFSET)"
+	fi
+	log "dry-run: no write; no reboot"
+	exit 0
+fi
+
+if [ "$already" != 1 ]; then
+	log "writing BCB to $MISC"
+	if ! dd if="$TMPWORK/expected" of="$MISC" bs="$BCB_SIZE" count=1 conv=notrunc,fsync 2>/dev/null; then
+		# Older toybox/BusyBox dd may lack conv=fsync; retry with notrunc + sync.
+		if ! dd if="$TMPWORK/expected" of="$MISC" bs="$BCB_SIZE" count=1 conv=notrunc 2>/dev/null; then
+			fail 4 "writing the BCB to $MISC failed"
+		fi
+	fi
+	sync 2>/dev/null || true
+
+	if ! dd if="$MISC" of="$TMPWORK/after" bs="$BCB_SIZE" count=1 2>/dev/null; then
+		fail 4 "cannot read back the BCB from $MISC"
+	fi
+	after_size=$(wc -c < "$TMPWORK/after" 2>/dev/null | tr -d ' \t\r\n')
+	if [ "$after_size" != "$BCB_SIZE" ] || ! files_equal "$TMPWORK/expected" "$TMPWORK/after"; then
+		after_cmd=$(bcb_field "$TMPWORK/after" 0 "$BCB_COMMAND_LEN")
+		after_msg=$(bcb_field "$TMPWORK/after" "$BCB_RECOVERY_OFFSET" "$BCB_RECOVERY_LEN" | tr '\n' '|')
+		fail 4 "BCB read-back verification failed: command='${after_cmd:-<empty>}' recovery='${after_msg:-<empty>}', expected command='$BCB_CMD' recovery='recovery|--switch_system=$TARGET_ID|'"
+	fi
+	log "wrote and verified BCB in $MISC: command='$BCB_CMD', recovery='recovery\\n--switch_system=$TARGET_ID\\n' (status/stage/reserved preserved)"
+else
+	log "BCB in $MISC already set and verified"
+fi
+
+if [ "$NO_REBOOT" = 1 ]; then
+	log "not rebooting (--no-reboot); misc now requests boot-recovery --switch_system=$TARGET_ID"
+	log "reboot into recovery (Skyward) to apply the switch, e.g. fastboot reboot recovery or the recovery key combination"
+	exit 0
+fi
+
+if [ "$REBOOT_MODE" = normal ]; then
+	reboot_device "normal reboot; the ABL reads the pending BCB" ||
+		fail 5 "the BCB is written and verified, but the reboot command failed; reboot into recovery manually (Skyward will read misc)"
+else
+	reboot_device "into recovery; Skyward reads --switch_system=$TARGET_ID from misc" ||
+		fail 5 "the BCB is written and verified, but the reboot command failed; reboot into recovery manually (Skyward will read misc)"
+fi
+exit 0

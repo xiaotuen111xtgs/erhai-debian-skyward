@@ -1,0 +1,331 @@
+Ubuntu 26.04 (reference rootfs) vs Debian 13 (our build): hardware-stack package diff
+==========================================================================================
+Generated: 2026-12-24
+Sources:
+  Ubuntu : build/ubuntu-rootfs   (Ubuntu 26.04 LTS resolute)  -> 1878 dpkg packages
+  Debian : build/debian-rootfs   (Debian GNU/Linux 13 trixie, 13.8) -> 1218 dpkg packages
+Query:
+  dpkg-query --admindir=build/ubuntu-rootfs/var/lib/dpkg -W -f '${Package}\t${Version}\n'
+  dpkg-query --admindir=build/debian-rootfs/var/lib/dpkg -W -f '${Package}\t${Version}\n'
+Scope: packages relevant to the README hardware-support table (platform/display/input,
+wireless/USB, audio/video/sensors, power/time/applications). Not a full 1878-vs-1218 diff;
+unrelated desktop/base packages are omitted.
+Related: build/compat/ubuntu-vs-debian-gap.md (feature-level analysis and verdicts).
+
+Disposition key:
+  overlay       = files hand-ported into build/overlay + build/debian-rootfs (same path or
+                  relocated); not dpkg-owned, so absent by package name but not missing as files
+  ubuntu-only   = should not be ported (Ubuntu packaging/runtime/snap/etc.)
+  substitute    = Debian uses a different package/app for the same role
+  gap           = real functional loss; see ubuntu-vs-debian-gap.md section 3
+  optional      = not installed by default on either side
+  kernel/boot   = supplied by the shared Ubuntu kernel/boot images, not a package
+
+Legend for sections: "U" = present in Ubuntu only; "D" = present in Debian only;
+"~" = both, different version/name; "=" = identical version.
+
+==========================================================================================
+1. UBUNTU HARDWARE-STACK PACKAGES WITH NO SAME-NAME DEBIAN PACKAGE
+==========================================================================================
+
+1.1 erhai-* device/port packages installed in Ubuntu (16)
+---------------------------------------------------------
+  erhai-apps                       0.12.0+bd79060f1            ubuntu-only   (app center/snap-store, NPU, Resources, GunyahVM meta)
+  erhai-archive-keyring            1.2                         ubuntu-only   (signed erhai APT repo; Debian has no erhai repo)
+  erhai-audio                      0.11.0+b41f15817            overlay       (UCM/topology/speaker rotation/PipeWire conf)
+  erhai-device                     1.0.2+b320d7946             ubuntu-only   (Ubuntu metapackage)
+  erhai-device-support             1.0.2+bbd39b07a             overlay       (identity/lid/pen/charge/tuned/udev/hwdb/extension payload)
+  erhai-firefox                    0.10.0+b6fe01b58            ubuntu-only   (Mozilla APT repo + snap removal; Debian uses firefox-esr)
+  erhai-firmware                   1.0.0+ba3df6458             overlay       (all files copied into overlay firmware tree)
+  erhai-iris-vaapi                 0.4.0+git.4125b11-2         overlay       (v4l2_drv_video.so / msm_drv_video.so)
+  erhai-kernel                     1.0.2+ge87020348141.bda09f701  kernel/boot (same kernel+modules; not a Debian package)
+  erhai-kernel-image-7.4.0-rc2-erhai-dev-ge87020348141-af979cf31
+                                   1.0.2+ge87020348141.bda09f701  kernel/boot (modules copied; boot images handled by Skyward)
+  erhai-mesa                       26.2.6+erhai16              ubuntu-only   (transitional pin to Ubuntu sm8750 Mesa 26.2.6)
+  erhai-npu-firmware               0.1+git20261112.e1f7593-5   overlay       (only /usr/share/qcom/npu-dsp + conf copied)
+  erhai-sensors                    0.7.2+bd5b549e8            overlay       (hexagonrpcd/ssccli/private iio-sensor-proxy/libssc/configs)
+  erhai-settings                   1.0.0+bff5bdb53             ubuntu-only   (port-author.ini for patched GNOME 50 Settings)
+  erhai-snap-graphics              0.9.0+b741d65f3             ubuntu-only   (snap graphics provider meta)
+  erhai-video-defaults             0.4.0                       overlay       (environment.d + Firefox ESR VA-API prefs)
+
+  Also in upstream packaging but NOT installed in the Ubuntu image (nothing to port):
+    erhai-display-power, erhai-release-notifier  - empty transitional (oldlibs) packages in v1.0.2
+    mainline-update, erhai-debug                 - old/setup-boot-only packages
+  erhai source/overlay files verified present in Debian (369/404 non-doc/non-module/non-firmware
+  paths); remaining 16 are Ubuntu-only/relocated (see gap report section 1 and overlay-report.md 4.5).
+
+1.2 Ubuntu-patched GNOME 50 / shared application packages
+---------------------------------------------------------
+  gnome-shell                      50.1-0ubuntu1.5+piano5      ubuntu-only   (GNOME 50; Debian has 48.7)
+  gnome-shell-common               50.1-0ubuntu1.5+piano5      ubuntu-only
+  libmutter-18-0                   50.1-0ubuntu2.5+sm8750.2    ubuntu-only   (Debian: libmutter-16-0 48.7)
+  mutter-common / mutter-common-bin 50.1-0ubuntu2.5+sm8750.2   ubuntu-only
+  gir1.2-mutter-18                 50.1-0ubuntu2.5+sm8750.2    ubuntu-only   (Debian: gir1.2-mutter-16)
+  gnome-settings-daemon / -common  50.0-1ubuntu1+piano3        ubuntu-only   (Debian: 48.1-1)
+  gnome-control-center / -data     1:50.3-0ubuntu0.2+piano2    ubuntu-only   (Debian: 1:48.4-1~deb13u1)
+  gnome-control-center-faces       1:50.0-0ubuntu6             ubuntu-only   (Debian lacks; cosmetic)
+  ibus / ibus-data / ibus-gtk / ibus-gtk3 / ibus-gtk4 / libibus-1.0-5 /
+  gir1.2-ibus-1.0 / python3-ibus-1.0  1.5.34~rc2-1ubuntu0.1+sm8750.1  ubuntu-only (Debian: 1.5.32-2, gtk3/gtk4 only, no gtk)
+  gstreamer1.0-libcamera           0.7.0-1ubuntu2+sm8750.1     ubuntu-only   (Debian: 0.8.0)
+  libcamera0.7                     0.7.0-1ubuntu2+sm8750.1     ubuntu-only   (Debian: 0.7.1)
+  libcamera-ipa                    0.7.0-1ubuntu2+sm8750.1     ubuntu-only   (Debian: 0.8.0, different IPA)
+  gstreamer1.0-plugins-extra       1.28.2-1ubuntu1.1           ubuntu-only   (Debian: plugins-bad/good/base/libav)
+  gstreamer1.0-plugins-base-apps   1.28.2-1                     ubuntu-only   (Debian: no -apps; minor)
+  gnome-shell-ubuntu-extensions    50.26.04.7ubuntu            ubuntu-only   (Ubuntu session extension set)
+  libcamera-0.7-only: libspa-0.2-libcamera is 1.6.2 on Ubuntu, 1.6.9 on Debian (see section 3)
+
+1.3 Snap / VM / NPU / Resources / desktop apps
+----------------------------------------------
+  snapd                            2.74.1+ubuntu26.04.4        ubuntu-only
+  apparmor                         5.0.0~beta1-0ubuntu7        ubuntu-only   (not installed in Debian build)
+  piano-mesa                       1.6.0-2                     ubuntu-only   (exact sm8750 Mesa pin wrapper)
+  piano-snap-graphics              0.1+20261112.2              ubuntu-only   (piano-mesa-2404.snap provider; Depends snapd)
+  gunyahvm                         1.8.0-1                     ubuntu-only   (needs libc>=2.43, GTK>=4.22, adw>=1.9, wlroots-0.20, liblzfse)
+  libcasilda-1.0                   1.4.0-1+gunyahvm4           ubuntu-only
+  gir1.2-casilda-1.0               1.4.0-1+gunyahvm4           ubuntu-only
+  qcom-npu-runtime                 0.1+git20261112.e1f7593-5   ubuntu-only   (npu-demo, FastRPC/llama.cpp CDSP; not in hardware table)
+  qcom-npu-demo-model              0.1+git20261112.e1f7593-5   ubuntu-only   (Qwen3-0.6B GGUF demo)
+  resources                        1.10.2-0ubuntu3.1+piano2    ubuntu-only   (needs libadwaita>=1.8; Debian has 1.7.6)
+  showtime                         50.0-0ubuntu1               substitute    (Debian uses totem 43.2-3)
+  firefox                          158.0.1~build1              substitute    (Debian uses firefox-esr 153.5.1esr)
+  gnome-snapshot is in both (Ubuntu 50.0, Debian 48.0.1); see section 3.
+
+1.4 Ubuntu desktop/session/firmware packaging (not device support; expected absent)
+-----------------------------------------------------------------------------------
+  ubuntu-session 50.0-0ubuntu3, ubuntu-settings 26.04.6, ubuntu-desktop/minimal/standard 1.570,
+  ubuntu-docs 26.04.1, ubuntu-keyring, ubuntu-minimal, ubuntu-release-upgrader-core/gtk,
+  ubuntu-report, ubuntu-insights, ubuntu-pro-client(+l10n), ubuntu-advantage-desktop-daemon,
+  ubuntu-drivers-common, ubuntu-helper-virt-hwe, ubuntu-wallpapers(-resolute)
+  linux-firmware 20260319.*, linux-firmware-{amd-graphics,amd-misc,broadcom-wireless,
+    intel-graphics,intel-misc,intel-wireless,marvell-prestera,marvell-wireless,mediatek,
+    mellanox-spectrum,misc,netronome,nvidia-graphics,qlogic,qualcomm-graphics,qualcomm-misc,
+    qualcomm-wireless,realtek}
+  network-manager-config-connectivity-ubuntu, network-manager-openvpn(-gnome),
+  network-manager-pptp(-gnome), ibus-chewing, ibus-m17n, ibus-table,
+  ibus-table-cangjie, ibus-table-cangjie-big, ibus-table-cangjie3, ibus-table-cangjie5,
+  ibus-table-quick-classic, ibus-table-wubi, nautilus-sendto, libnss-mdns,
+  gnome-session-canberra, bluez-cups, libmbim-utils, fwupd/fwupd-signed,
+  gnome-snapshot/is in both, totem absent from Ubuntu.
+  (Firmware content is in the Debian overlay rather than linux-firmware packages;
+  regulatory.db comes from Debian wireless-regdb 2026.09.03.)
+
+1.5 Ubuntu-only runtime packages affecting hardware rows
+--------------------------------------------------------
+  linux-firmware-qualcomm-* / linux-firmware-misc: content covered by overlay firmware copy
+    (4133 files in Debian rootfs vs 4131 in Ubuntu; 2 extra are Debian regulatory.db alternatives).
+  libdrm-freedreno1 2.4.134-3~ubuntu0.26.04.1: absent in Debian; Debian's Mesa links libdrm2, so
+    only gunyahvm's dependency would need it (if GunyahVM were ported).
+  python3 3.14.3 / glibc 2.43 / GTK 4.22 / libadwaita 1.9 on Ubuntu vs Python 3.13.5 / glibc 2.41 /
+    GTK 4.18.6 / libadwaita 1.7.6 on Debian -> Ubuntu-built erhai/GNOME/gunyahvm/resources binaries
+    cannot simply be copied; that is why the main payload was hand-ported as files.
+
+==========================================================================================
+2. DEBIAN-ONLY RELEVANT PACKAGES (substitutes / extra tools / base differences)
+==========================================================================================
+
+  firefox-esr                      153.5.1esr-1~deb13u1        substitute for Ubuntu firefox 158 (no snap)
+  totem                            43.2-3                      substitute for Ubuntu Showtime (GNOME Videos; GStreamer)
+  totem-common                     43.2-3
+  gnome-software                   48.3-2                      deb/Flatpak-style app center (no snap plugin)
+  gnome-software-plugin-deb        48.3-2
+  gnome-software-common            48.3-2
+  gnome-system-monitor             48.1-2                      partial substitute for Ubuntu resources
+  gnome-connections / gnome-tweaks / gnome-terminal / gnome-terminal-data
+  libcamera0.8                     0.8.0-4~bpo13+1             newer libcamera (GStreamer path / IPA 0.8)
+  libcamera-tools                  0.8.0-4~bpo13+1             (cam, qcam; Ubuntu lacks)
+  libcamera-v4l2                   0.8.0-4~bpo13+1             (Ubuntu 0.7 lacks v4l2-compat)
+  gstreamer1.0-vaapi               1.26.2-1                    legacy VA plugin; Ubuntu only has new `va` plugin
+  pipewire-libcamera               1.6.9-2~bpo13+1             (Ubuntu lacks separate package)
+  libva-wayland2                   2.22.0-3                    (Ubuntu lacks; optional)
+  mesa-utils / mesa-utils-bin      9.0.0-2+b2                  (glxinfo/eglinfo; Ubuntu lacks)
+  mesa-va-drivers                  26.1.6-1~bpo13+1            (Ubuntu has no separate mesa-va-drivers installed)
+  vainfo                           2.22.0+ds1-2                (Ubuntu lacks package; useful for VA checks)
+  v4l-utils                         1.30.1-1
+  libgstreamer1.0-0, gstreamer1.0-tools, gstreamer1.0-alsa, gstreamer1.0-gl,
+  gstreamer1.0-gtk3, gstreamer1.0-x, gstreamer1.0-libav, gstreamer1.0-packagekit
+  xserver-xorg, xserver-xorg-input-libinput, xserver-xorg-video-fbdev,
+  gnome-session-xsession        (X11 fallback; hardware table uses Wayland)
+  librsvg2-common etc. are base, not listed.
+  NOTE: Debian's "gnome-system-monitor" has CPU/mem/disk/net only; it does not replace
+  Resources' GPU/battery/temperature telemetry.
+
+==========================================================================================
+3. VERSION DELTAS FOR COMMON HARDWARE-STACK PACKAGES (~ = both, different version)
+==========================================================================================
+  package                          Ubuntu 26.04                           Debian 13
+  -------------------------------  -------------------------------------  -------------------------------------
+  gnome-shell                      50.1-0ubuntu1.5+piano5                 48.7-0+deb13u2
+  gnome-shell-common               50.1-0ubuntu1.5+piano5                 48.7-0+deb13u2
+  mutter-common / mutter-common-bin 50.1-0ubuntu2.5+sm8750.2            48.7-0+deb13u1
+  gnome-settings-daemon(-common)   50.0-1ubuntu1+piano3                   48.1-1
+  gnome-control-center(-data)      1:50.3-0ubuntu0.2+piano2               1:48.4-1~deb13u1
+  gnome-snapshot                   50.0-0ubuntu1                          48.0.1-1
+  gdm3 / libgdm1                   50.0-0ubuntu1                          48.0-2
+  gnome-remote-desktop             50.0-0ubuntu2                          48.1-4
+  nautilus                         1:50.0-0ubuntu2                        48.3-2
+  gnome-text-editor                50.0-1                                 48.3-3
+  gnome-calculator                 1:50.0-1ubuntu1                        1:48.1-2+b1
+  gnome-disk-utility               46.1-2ubuntu2                          46.1-2+b1
+  gnome-session-bin                50.0-0ubuntu3                          48.0-1+deb13u1
+  ibus / ibus-data / ibus-gtk3 / ibus-gtk4 / libibus-1.0-5 /
+  gir1.2-ibus-1.0 / python3-ibus-1.0
+                                   1.5.34~rc2-1ubuntu0.1+sm8750.1        1.5.32-2
+  ibus-libpinyin                   1.16.5-2                               1.15.8-2
+  libcamera0.7                     0.7.0-1ubuntu2+sm8750.1                0.7.1-1~bpo13+1
+  libcamera-ipa                    0.7.0-1ubuntu2+sm8750.1                0.8.0-4~bpo13+1   (IPA ABI mismatch with libcamera0.7.1 in PipeWire; see gap report)
+  gstreamer1.0-libcamera           0.7.0-1ubuntu2+sm8750.1                0.8.0-4~bpo13+1
+  gstreamer1.0-plugins-bad         1.28.2-1ubuntu1.1                      1.26.2-3+deb13u3
+  gstreamer1.0-plugins-good        1.28.2-2                               1.26.2-1+deb13u2
+  gstreamer1.0-plugins-base        1.28.2-1                               1.26.2-1+deb13u2
+  gstreamer1.0-gtk4                0.14.4-1ubuntu1                        0.13.5-1
+  pipewire(-bin/-pulse/-alsa/-audio) 1.6.2-1ubuntu1                       1.6.9-2~bpo13+1
+  libpipewire-0.3-0t64 / libspa-0.2-libcamera / libspa-0.2-bluetooth
+                                   1.6.2-1ubuntu1                         1.6.9-2~bpo13+1
+  wireplumber / libwireplumber-0.5-0 0.5.13-1ubuntu1.1                    0.5.12-1~bpo13+1
+  alsa-ucm-conf                    1.2.15.3-1ubuntu1                      1.2.14-1
+  alsa-utils                       1.2.15.2-1ubuntu1                      1.2.14-1
+  libva2 / libva-drm2 / libva-x11-2 2.23.0-1ubuntu1                      2.22.0-3
+  libgl1-mesa-dri / libegl-mesa0 / libglx-mesa0 / libgbm1 / mesa-libgallium /
+  mesa-vulkan-drivers              26.2.6-0ubuntu0~sm8750.3               26.1.6-1~bpo13+1  (A830 ID + patches; gap)
+  libdrm2 / libdrm-amdgpu1         2.4.134-3~ubuntu0.26.04.1              2.4.124-2
+  libvulkan1                       1.4.341.0-1                            1.4.309.0-1
+  tuned / tuned-ppd                2.25.1-1ubuntu1                        2.25.1-1
+  upower                           1.91.1-1                               1.90.9-1
+  bluez / bluez-obexd              5.85-4                                 5.82-1.1
+  network-manager(-l10n)           1.54.3-2ubuntu3                        1.52.1-1
+  libqmi-glib5 / -proxy / -utils   1.38.0-1                               1.36.0-1
+  libqrtr-glib0                    1.2.2-2ubuntu1                         1.2.2-1+b2
+  libmbim-glib4                    1.32.0-2ubuntu1                        1.32.0-1
+  chrony                           4.8-2ubuntu1                           4.6.1-3+deb13u2
+  wireless-regdb                   2026.02.04-0ubuntu1                    2026.09.03-1~deb13u1 (world 00; newer)
+  iw                               6.17-1                                 6.9-1+b1
+  rfkill                           2.41.3-3ubuntu2                        2.41.5-0+deb13u1
+  libinput10 / libinput-bin        1.31.1-1                               1.28.1-1+deb13u1
+  iio-sensor-proxy                 3.8-1                                  3.7-3  (private 3.9 from erhai-sensors used instead)
+  exfatprogs                       1.3.2-1                                1.2.9-1+deb13u1
+  ntfs-3g                          1:2022.10.3-5build1                    1:2022.10.3-5+deb13u3
+  udisks2                          2.10.91-1ubuntu2                       2.10.1-12.1+deb13u2
+  gvfs                             1.60.0-1                               1.57.2-2+deb13u1
+  xdg-desktop-portal               1.21.1+ds-1ubuntu3                     1.20.3+ds-1
+  xdg-desktop-portal-gnome         50.0-0ubuntu1                          48.0-2
+  xdg-desktop-portal-gtk           1.15.3-2ubuntu1                        1.15.3-1
+  python3                          3.14.3-0ubuntu2                        3.13.5-1
+  python3-gi                       3.56.2-1                               3.50.0-4+b1
+  python3-pyudev / python3-numpy / python3-gst-1.0
+                                   0.24.3+tests-0ubuntu2 / 1:2.3.5+ds-3ubuntu1 / 1.28.2-1
+                                                                          0.24.3-1 / 1:2.2.4+ds-1 / 1.26.2-1
+  gir1.2-gtk-4.0                   4.22.2+ds-1ubuntu1                     4.18.6+ds-2
+  gir1.2-glib-2.0                  2.88.0-1                               2.84.4-3~deb13u5
+  libc6                            2.43-2ubuntu2                          2.41-12+deb13u5
+  libadwaita-1-0                   1.9.0-0ubuntu1                         1.7.6-1~deb13u1
+  linux-image/modules              erhai-kernel-image 1.0.2 (Ubuntu kernel)   none installed; same Ubuntu kernel used unmodified
+  (kernel 7.4.0-rc2-erhai-dev-ge87020348141-af979cf31; 1560 .ko and 4133 firmware files in both trees)
+
+==========================================================================================
+4. DEBIAN PACKAGES MISSING RELATIVE TO UBUNTU FOR THE HARDWARE STACK
+==========================================================================================
+This is the actionable short list for packages that exist by name in Ubuntu's hardware stack
+but not in the Debian dpkg DB. Where the function is present as hand-ported overlay files,
+that is stated explicitly (not a functional gap).
+
+4.1 Present as hand-ported overlay files (not missing functionally; not dpkg-owned)
+-----------------------------------------------------------------------------------
+  erhai-audio, erhai-sensors, erhai-device-support, erhai-video-defaults,
+  erhai-iris-vaapi, erhai-firmware (all 99 firmware additions + full firmware copy),
+  erhai-npu-firmware (DSP firmware/conf only), the modules of erhai-kernel-image.
+  - Verified file presence: 369/404 non-doc/non-module/non-firmware paths from Ubuntu's
+    erhai-* packages exist in build/debian-rootfs; the 35 not present are Ubuntu-only or
+    relocated paths (old erhai-switch, Ubuntu session mode, old Firefox snap path under
+    /usr/lib/firefox, /etc/flash-kernel, /var/lib/erhai/switch, kernel-retention helpers).
+  - Services/units enabled in Debian rootfs: erhai-bt-address(-generate), erhai-cover,
+    erhai-pen, erhai-chassis, erhai-physical-platform, erhai-wifi-address-generate,
+    erhai-sensors-sleep, tablet-charge-events, tablet-charge-sample.timer,
+    erhai-speaker-rotation(user); trigger-only sensors rpcd/gate/iio-sensor-proxy.
+  - Configs present: UCM2 OnePlus-Pad-2-Pro + MTP, topology, ACF firmware, PipeWire/WirePlumber,
+    tuned erhai profiles + tuned-ppd drop-in, zram, uclamp, watchdog, logind drop-ins,
+    NetworkManager MAC conf, udev rules, pogo hwdb + libinput quirks, GDM dconf,
+    gschema overrides, GNOME 48 extensions (torch/charge/kimpanel), IPA YAMLs (simple+softisp),
+    Iris VA driver, Firefox ESR prefs, environment.d.
+  - Debian-specific hand ports: erhai-sensors-import-persist.service +
+    /usr/local/sbin/erhai-import-sensors-from-persist; Python 3.13 bind fix in
+    /usr/sbin/erhai-bt-address; WirePlumber 0.5.12 speaker rule adaptation; GNOME 48
+    extension/schema adaptations; erhai-growroot; Skyward scripts.
+
+4.2 Packages/functions that are real gaps (see gap report section 3)
+--------------------------------------------------------------------
+  erhai-mesa / piano-mesa  -> only the wrapper/pin packages are Ubuntu-only, but the underlying
+      Mesa content matters: Debian Mesa 26.1.6 has no A830v1 ID and none of the shared patches
+      (piano-fixes, freedreno-thread-safe-tex-seqno, freedreno-explicit-sync, freedreno-syncobj-fd,
+      ir3-*, turnip-a8xx-*). /usr/sbin/erhai-mesa-a830-fix is present but not applied.
+  libcamera-ipa 0.7 (Ubuntu 0.7.0-1ubuntu2+sm8750.1 ships ipa_soft_simple.so + soft_ipa_proxy)
+      -> Debian libcamera-ipa 0.8.0 ships only ipa_softisp.so; libspa-0.2-libcamera links
+      libcamera0.7.1 and has no 0.7 IPA/proxy, so Snapshot's PipeWire camera portal path is at risk.
+  erhai-video-defaults relies on GStreamer VA decode elements (`vah264dec`/`vah265dec`/`vavp9dec`);
+      Debian device log: `gst-inspect-1.0 vah264dec` = No such element; qemu: both `va` and
+      `vaapi` plugins report 0 features. Showtime 50 is also absent (Totem 43.2 substitute).
+  GNOME 50-patched behaviors not available in Debian GNOME 48 (no port yet):
+      power-button-action=lock (GSD 50 +piano3 / g-c-c +piano2),
+      ambient-absolute-curve + ambient-zero (GSD 50) + ambient-brightness-curve file,
+      brightness-persist / brightness-auto-first-run / brightness-no-edid (gnome-shell 50),
+      external-touch-output (gnome-shell 50),
+      screenshield-lock-before-sleep / lock-reply-when-shown (gnome-shell 50),
+      osk-null-event-actor + osk-tablet@tablet-linux extension,
+      ibus engineproxy-cancel-use-after-free (upstream 14ec1665; Debian 1.5.32 lacks it).
+  erhai-session/os release: no erhai APT repo/kernel/boot image update path (see 4.4).
+
+4.3 Ubuntu-only / out of scope (do not port; see gap report section 2)
+----------------------------------------------------------------------
+  snapd, apparmor, erhai-apps, erhai-snap-graphics, piano-snap-graphics,
+  erhai-archive-keyring, erhai-firefox, erhai-settings, erhai-device,
+  erhai-kernel, erhai-kernel-image-*, gunyahvm, libcasilda-1.0, gir1.2-casilda-1.0,
+  qcom-npu-runtime, qcom-npu-demo-model, resources, piano-mesa, erhai-mesa,
+  gnome-shell-ubuntu-extensions, ubuntu-session/ubuntu-settings/ubuntu-desktop*,
+  ubuntu-* desktop/release/insights/pro packages, network-manager-*-ubuntu,
+  ibus-chewing/m17n/table*, erhai-switch*, erhai-kernel-retention/etc.
+
+4.4 Replaced by a Debian package or relocated (not a gap)
+----------------------------------------------------------
+  Ubuntu Firefox 158 (erhai-firefox Mozilla repo)  -> Debian firefox-esr 153.5.1esr; prefs moved
+      from /usr/lib/firefox-esr/... to /usr/share/firefox-esr/browser/defaults/preferences/.
+  Ubuntu Showtime 50.0                              -> Debian totem 43.2 (GNOME Videos).
+  Ubuntu Resources 1.10.2+piano2                    -> no direct replacement; gnome-system-monitor 48.1
+      is installed (CPU/mem/disk/net only); see ubuntu-only.
+  Ubuntu libcamera0.7/IPA 0.7/gstreamer libcamera 0.7 -> Debian libcamera0.7 0.7.1 + libcamera0.8 0.8.0
+      + IPA 0.8.0 + gstreamer1.0-libcamera 0.8.0 (except the 0.7 IPA gap in 4.2).
+  Ubuntu ibus-gtk + extra ibus engines                 -> Debian ibus-gtk3/gtk4 + ibus-libpinyin;
+      optional extras can be apt-installed.
+  Ubuntu linux-firmware* packaging                     -> Debian overlay firmware tree (4133 files) +
+      Debian wireless-regdb 2026.09.03 for regulatory.db (world 00).
+  Ubuntu ubuntu-settings idle/sleep defaults           -> Debian GSD 48 defaults already match
+      (idle-dim true, idle-delay 300, sleep-inactive ac/battery 900 suspend; verified in schemas);
+      overlay adds 95_tablet-charge (AC suspend 900) and 90_erhai-power (lock-enabled).
+  Ubuntu /etc/flash-kernel/machine                     -> not ported; Debian uses custom initramfs/Skyward.
+  Ubuntu /usr/share/ubuntu/gnome-shell/modes/ubuntu.json -> not ported; Debian uses
+      99_erhai-extensions.gschema.override to enable erhai-torch + charge-indicator.
+  Ubuntu /usr/lib/firefox/... snap path                -> not installed; Debian ESR path used.
+  Ubuntu /usr/lib/erhai/boot/<release>/ boot images    -> not copied; boot handled by Skyward.
+  Ubuntu erhai-switch / store                          -> not ported; Skyward scripts used.
+
+4.5 Optional packages not installed on either side
+--------------------------------------------------
+  waydroid (docs/WAYDROID.md: official repo + waydroid-sm8750-arm64-only.tar.zst + enable-gpu.py;
+             tarball present in workspace root but unused in Debian build)
+  fcitx5 / fcitx5-frontend-gtk3 / fcitx5-chinese-addons (optional; Debian overlay has
+             tablet-input-method/tablet-fcitx5/kimpanel but no fcitx5; Ubuntu image has no fcitx5 either)
+  im-config (absent in Debian; helper handles no rc/default; apt-installable)
+  openssh-server etc. are base, not hardware stack.
+
+==========================================================================================
+5. METHOD / REPRODUCE
+==========================================================================================
+  dpkg-query --admindir=build/ubuntu-rootfs/var/lib/dpkg -W -f '${Package}\t${Version}\n' | sort
+  dpkg-query --admindir=build/debian-rootfs/var/lib/dpkg -W -f '${Package}\t${Version}\n' | sort
+  diff <(cut -f1 ubuntu.pkgs) <(cut -f1 debian.pkgs)   # then filter to hardware-stack families
+  File presence: build/debian-rootfs/<path> vs build/overlay/<path>; module/firmware counts:
+    find build/{ubuntu,debian}-rootfs/usr/lib/modules/7.4.0-rc2-erhai-dev-ge87020348141-af979cf31 -name '*.ko' | wc -l  -> 1560 both
+    find build/{ubuntu,debian}-rootfs/usr/lib/firmware -type f | wc -l -> 4131 vs 4133
+  Feature semantics and exact Ubuntu-only rationale: build/compat/ubuntu-vs-debian-gap.md,
+  build/overlay-report.md, build/rootfs-report.md, release/evidence/*.md.
+  Caveat: Ubuntu rootfs is a release image (v1.0.2) with some upstream packaging transitions
+  (e.g. erhai-display-power, erhai-release-notifier empty); absent-by-name is not automatically
+  a Debian defect - see dispositions above.

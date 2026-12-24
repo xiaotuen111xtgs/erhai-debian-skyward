@@ -1,0 +1,93 @@
+#!/bin/busybox sh
+# Skyward second-system first program for Debian 13 on OnePlus Pad 2 Pro (erhai).
+# Skyward appends /skyward/map and /skyward/system.toml to this ramdisk.
+# The map program lays the Debian root image (stored in userdata) out as a
+# device-mapper block device and prints its node. This script mounts it and
+# hands PID 1 to systemd. The Ubuntu kernel and mainline DTB are supplied by
+# the boot/vendor_boot images Skyward writes; this ramdisk does not load any
+# kernel modules (the kernel has storage/display/touch built in; the rootfs
+# carries the exact matching module tree for the rest).
+
+BB=/bin/busybox
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+log() { echo "<3>skyward-debian: $*" > /dev/kmsg 2>/dev/null; }
+
+$BB mkdir -p /proc /sys /dev /run /tmp /newroot
+$BB mount -t proc proc /proc
+$BB mount -t sysfs sysfs /sys
+if ! $BB mount -t devtmpfs devtmpfs /dev 2>/dev/null; then
+	# The kernel may already have mounted devtmpfs on /dev; do not cover it
+	# with a tmpfs, which would hide the block devices the root lives on.
+	if ! $BB grep -q ' /dev devtmpfs ' /proc/mounts 2>/dev/null; then
+		$BB mount -t tmpfs tmpfs /dev
+		$BB mkdir -p /dev/pts
+		$BB mknod -m 600 /dev/console c 5 1
+		$BB mknod -m 666 /dev/null c 1 3
+		$BB mknod -m 660 /dev/kmsg c 1 11
+	fi
+fi
+$BB mkdir -p /dev/pts /dev/block/by-name /run /newroot /tmp
+# Skyward's map program uses device-mapper. The Ubuntu erhai kernel builds
+# CONFIG_BLK_DEV_DM as a module, so load it before mapping the root.
+for dm in /lib/modules/*/kernel/drivers/md/dm-mod.ko; do
+	[ -f "$dm" ] || continue
+	if ! $BB insmod "$dm" 2>/run/dm-insmod.err; then
+		log "insmod dm-mod returned an error: $($BB cat /run/dm-insmod.err 2>/dev/null)"
+	fi
+	break
+done
+$BB mount -t devpts devpts /dev/pts 2>/dev/null
+$BB mount -t tmpfs tmpfs /run 2>/dev/null
+# e2fsck is carried in the initramfs for a maintenance shell; the root image
+# is written and read back whole by Skyward, and an area may be larger than
+# the filesystem it holds, so it is not run automatically here.
+log "starting; waiting for /skyward/map"
+if [ ! -x /skyward/map ]; then
+	log "/skyward/map is missing; cannot map the Debian root"
+	exec $BB sh
+fi
+ROOTDEV=$(/skyward/map 2>/run/map.err)
+RC=$?
+if [ $RC -ne 0 ] || [ -z "$ROOTDEV" ]; then
+	log "map failed rc=$RC: $($BB cat /run/map.err 2>/dev/null)"
+	$BB sleep 5
+	exec $BB sh
+fi
+set -- $ROOTDEV
+ROOTDEV=$1
+log "root device is $ROOTDEV"
+[ -b "$ROOTDEV" ] || log "warning: $ROOTDEV is not a block device"
+
+I=0
+while [ $I -lt 20 ]; do
+	if $BB mount -t ext4 -o rw,noatime "$ROOTDEV" /newroot; then
+		break
+	fi
+	I=$((I + 1))
+	$BB sleep 1
+done
+if ! $BB grep -q ' /newroot ext4 ' /proc/mounts; then
+	log "could not mount ext4 root from $ROOTDEV"
+	$BB dmesg | $BB tail -40 > /dev/kmsg 2>/dev/null
+	$BB sleep 5
+	exec $BB sh
+fi
+if [ ! -x /newroot/sbin/init ]; then
+	log "root has no executable /sbin/init"
+	$BB sleep 5
+	exec $BB sh
+fi
+DEBUG=0
+if $BB grep -q 'skyward.debug=1' /proc/cmdline 2>/dev/null; then DEBUG=1; fi
+# Keep the kernel's virtual filesystems and the mapped root node visible to
+# the new PID 1. A debug shell can be requested with skyward.debug=1.
+$BB mkdir -p /newroot/dev /newroot/proc /newroot/sys
+$BB mount -o move /dev /newroot/dev 2>/dev/null || $BB umount -l /dev 2>/dev/null
+$BB mount -o move /proc /newroot/proc 2>/dev/null || $BB umount -l /proc 2>/dev/null
+$BB mount -o move /sys /newroot/sys 2>/dev/null || $BB umount -l /sys 2>/dev/null
+if [ "$DEBUG" = 1 ]; then
+	log "skyward.debug=1: entering maintenance shell under /newroot"
+	exec $BB chroot /newroot /bin/sh
+fi
+log "handing over to /newroot/sbin/init"
+exec $BB switch_root /newroot /sbin/init

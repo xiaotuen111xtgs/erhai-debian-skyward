@@ -1,0 +1,26 @@
+[sudo] password for deepseekharness: [erhai-rootfs:customize] hostname erhai-debian and /etc/hosts
+[erhai-rootfs:customize] locales: generating en_US.UTF-8 and zh_CN.UTF-8
+Generating locales (this might take a while)...
+  en_US.UTF-8... done
+  zh_CN.UTF-8... done
+Generation complete.
+[erhai-rootfs:customize] groups and user erhai (uid 1000, gid 1000)
+[erhai-rootfs:customize] setting passwords (erhai, root: erhai; SHA-crypt via chpasswd/libxcrypt)
+[erhai-rootfs:customize] writing /etc/fstab (NO root entry; initramfs mounts root rw)
+[erhai-rootfs:customize] DNS: /etc/resolv.conf -> systemd-resolved stub; NetworkManager dns=systemd-resolved
+[erhai-rootfs:customize] chrony: installing NTS bootstrap CA + NTS sources (Ubuntu-compatible)
+[erhai-rootfs:customize] zram-generator: installing 50-erhai.conf (same as erhai-device-support payload)
+[erhai-rootfs:customize] GDM: Wayland enabled, no autologin
+[erhai-rootfs:customize] enabling serial getty on ttyMSM0 and ttyS0 (plus getty@tty1)
+[erhai-rootfs:customize] enabling services: gdm3, NetworkManager, bluetooth, ssh, resolved, chrony, tuned, tuned-ppd, switcheroo-control, accounts-daemon, ModemManager, upower
+Synchronizing state of gdm3.service with SysV service script with /usr/lib/systemd/systemd-sysv-install.
+Executing: /usr/lib/systemd/systemd-sysv-install --root=/home/deepseekharness/debianforerhai/build/debian-rootfs enable gdm3
+Synchronizing state of bluetooth.service with SysV service script with /usr/lib/systemd/systemd-sysv-install.
+Executing: /usr/lib/systemd/systemd-sysv-install --root=/home/deepseekharness/debianforerhai/build/debian-rootfs enable bluetooth
+Synchronizing state of ssh.service with SysV service script with /usr/lib/systemd/systemd-sysv-install.
+Executing: /usr/lib/systemd/systemd-sysv-install --root=/home/deepseekharness/debianforerhai/build/debian-rootfs enable ssh
+Synchronizing state of chrony.service with SysV service script with /usr/lib/systemd/systemd-sysv-install.
+Executing: /usr/lib/systemd/systemd-sysv-install --root=/home/deepseekharness/debianforerhai/build/debian-rootfs enable chrony
+Created symlink '/home/deepseekharness/debianforerhai/build/debian-rootfs/etc/systemd/system/graphical.target.wants/upower.service' → '/usr/lib/systemd/system/upower.service'.
+[erhai-rootfs:customize] enabling persistent journal in /var/log/journal
+[erhai-rootfs:customize] customize hook done

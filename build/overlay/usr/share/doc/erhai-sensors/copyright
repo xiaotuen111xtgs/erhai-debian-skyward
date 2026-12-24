@@ -1,0 +1,12 @@
+erhai-sensors bundles unmodified or patched builds of:
+  hexagonrpc 0.5.0-g598b591  https://github.com/linux-msm/hexagonrpc/archive/598b591ae9da6a6cfe2ca5ea78998019ca6395ea.tar.gz  (GPL-3.0-or-later)
+  libssc 0.4.4  https://codeberg.org/DylanVanAssche/libssc/archive/0cf77b93b55752da34dca2dcecc06fca8665184b.tar.gz  (GPL-3.0-or-later)
+  iio-sensor-proxy 3.9  http://deb.debian.org/debian/pool/main/i/iio-sensor-proxy/iio-sensor-proxy_3.9.orig.tar.bz2  (GPL-3.0-or-later)
+
+The applied patches and the exact source hashes are listed in build.json and
+kept in packaging/sensors/ of the OnePlus Pad 2 Pro mainline integration
+repository. The files under /usr/share/erhai-sensors/hexagonrpcd/sensors are
+unmodified stock sensor configuration of the OnePlus firmware OPD2413_11.C.34_1340_202607031844.
+
+On Debian and Ubuntu systems the complete text of the GNU General Public
+License version 3 is in /usr/share/common-licenses/GPL-3.

@@ -1,0 +1,21 @@
+ok   zip SHA-256 matches manifest: 95465d672706f04568a7963e88a71c0d01cfd655196a4fcc9710e0f85dacbb7b
+ok   zip size matches manifest: 2342268661
+ok   exactly the 5 expected entries: ['system.toml', 'boot.img', 'init_boot.img', 'vendor_boot.img', 'rootfs.img']
+ok   entry boot.img size: 100663296
+ok   entry init_boot.img size: 3674112
+ok   entry rootfs.img size: 8000000000
+ok   entry system.toml size: 359
+ok   entry vendor_boot.img size: 100663296
+ok   system.toml id/name/version: {'id': 'debian', 'name': 'Debian 13', 'version': '13 (trixie)', 'filesystem': 'ext4', 'init': '/sbin/init', 'minimum': 8000000000}
+ok   system.toml filesystem/init/minimum: {'id': 'debian', 'name': 'Debian 13', 'version': '13 (trixie)', 'filesystem': 'ext4', 'init': '/sbin/init', 'minimum': 8000000000}
+ok   entry boot.img SHA-256 matches manifest: 784d6456c7d743b0524d9c8cf346132e319220d439bbf6dee9b48ba1c21771b1
+ok   entry init_boot.img SHA-256 matches manifest: 729a266e919721e55ffdf3f26ab7b76b93800528df5194f2874e19a2e65b33b3
+ok   entry vendor_boot.img SHA-256 matches manifest: 76898966f15294106a01eb00aaa3ad4aafef2a5910fac6a42b6fc27a2e836931
+ok   entry rootfs.img SHA-256 matches manifest: f9a04f7713f974a73aee78eceba4d1ab3ec2c0ab415bfacd00a5e0252be06ef7
+ok   rootfs entry matches build/rootfs.img: f9a04f7713f974a73aee78eceba4d1ab3ec2c0ab415bfacd00a5e0252be06ef7
+ok   boot.img unchanged Ubuntu boot
+ok   vendor_boot.img unchanged Ubuntu vendor_boot
+ok   init_boot.img matches our init_boot
+ok   manifest rootfs minimum 8 GB: {'filesystem': 'ext4', 'minimum': 8000000000}
+
+19/19 checks passed, 0 failed

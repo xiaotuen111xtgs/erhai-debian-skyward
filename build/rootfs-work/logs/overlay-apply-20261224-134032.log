@@ -1,0 +1,9 @@
+[erhai-overlay] overlay=/home/deepseekharness/debianforerhai/build/overlay (871M, 9499 payload paths; excluding install-overlay.sh) rootfs=/home/deepseekharness/debianforerhai/build/debian-rootfs
+[erhai-overlay] scanning overlay paths that already exist in the base (dry-run mode=1)
+[erhai-overlay] COLLISION: overlay file overwrites base path /usr/lib/firmware/regulatory.db
+[erhai-overlay] COLLISION: overlay file overwrites base path /usr/lib/firmware/regulatory.db.p7s
+[erhai-overlay] COLLISION: overlay file overwrites base path /usr/share/alsa/ucm2/Qualcomm/sm8750/MTP/HiFi.conf
+[erhai-overlay] COLLISION: overlay file overwrites base path /usr/share/alsa/ucm2/Qualcomm/sm8750/MTP/SM8750-MTP.conf
+[erhai-overlay] COLLISION: overlay symlink overwrites base path /usr/share/alsa/ucm2/conf.d/sm8750/SM8750-MTP.conf
+[erhai-overlay] non-directory collisions: 5 (full list: /home/deepseekharness/debianforerhai/build/rootfs-work/logs/overlay-collisions.txt)
+[erhai-overlay] dry run: not copying; review /home/deepseekharness/debianforerhai/build/rootfs-work/logs/overlay-collisions.txt and re-run without --dry-run

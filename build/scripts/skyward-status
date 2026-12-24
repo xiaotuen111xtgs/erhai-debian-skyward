@@ -1,0 +1,629 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# skyward-status -- read-only report for the erhai Skyward dual-boot layout.
+#
+# Reports:
+#   * the active A/B slot and the evidence it was derived from (GPT bit 50,
+#     androidboot.slot_suffix, --dev-dir slot fixture, --slot)
+#   * what the active slot's boot, init_boot, vendor_boot and dtbo partitions
+#     hold: whole-partition SHA-256, image marker/header/cmdline, and whether
+#     each matches the available Android backup set
+#   * what /metadata/skyward/systems.toml says (occupied, written, switching,
+#     system, saved, store) and whether that agrees with the partitions
+#   * the Android backup set: images, sizes, digests, SHA256SUMS status
+#   * the bootloader control block currently in misc
+#
+# This script writes nothing: no partitions, no state, no log file, no lock,
+# no reboot. /metadata is only mounted read-only (.ro) when root and not
+# running against fixtures. --dev-dir addresses partitions and metadata as
+# plain files and never touches the host's /dev, /metadata or misc.
+
+set -u
+
+PROG=skyward-status
+
+case $0 in
+	*/*) _self=$0 ;;
+	*) _self=$(command -v -- "$0" 2>/dev/null) || _self=$0 ;;
+esac
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$_self")" && pwd)
+unset _self
+for _lib in "$SCRIPT_DIR/skyward-switch-common.sh" /usr/sbin/skyward-switch-common.sh; do
+	if [ -r "$_lib" ]; then
+		. "$_lib"
+		break
+	fi
+done
+if [ -z "${SWITCH_COMMON_VERSION:-}" ]; then
+	printf '%s: error: cannot find skyward-switch-common.sh next to %s\n' "$PROG" "$SCRIPT_DIR" >&2
+	exit 1
+fi
+unset _lib
+
+DEV_DIR=
+STORE_OPT=
+METADATA_DIR=
+SLOT_OPT=
+TMPWORK=
+STORE=
+STORE_MISSING_NOTE=
+
+usage() {
+	cat <<'EOF'
+Usage: skyward-status [OPTIONS]
+
+Read-only status of the erhai Skyward dual-boot layout: active slot, boot
+partitions (SHA-256 and image markers) compared with the Android backup set,
+Skyward's /metadata state, the Android backup set, and the misc BCB.
+Writes nothing.
+
+Options:
+  --dev-dir DIR        resolve partitions as plain files in DIR (boot_a,
+                       init_boot_a, vendor_boot_a, dtbo_a, misc); Skyward
+                       state is read from DIR/metadata/skyward/systems.toml
+  --store DIR          Android backup set directory (alias: --from); default
+                       /usr/share/erhai-dualboot/android, falling back to
+                       android-backup/ next to this script
+  --metadata-dir DIR   metadata root for tests; state is DIR/skyward/systems.toml
+  --slot _a|_b         assert the active slot; must agree with detected
+                       evidence
+  -h, --help           show this help
+
+Exit codes:
+  0  report produced (even when the state or backup set is missing/unclear)
+  1  usage error
+  2  active slot cannot be determined unambiguously
+  3  a required boot partition is missing or unreadable
+EOF
+}
+
+cleanup() {
+	metadata_cleanup
+	if [ -n "${TMPWORK:-}" ] && [ -d "$TMPWORK" ]; then
+		rm -rf "$TMPWORK"
+	fi
+	TMPWORK=
+}
+trap cleanup EXIT
+trap 'exit 130' HUP INT TERM
+
+while [ $# -gt 0 ]; do
+	case $1 in
+		--dev-dir)
+			[ $# -ge 2 ] && [ -n "$2" ] || fail 1 "--dev-dir needs a directory"
+			DEV_DIR=$2
+			shift
+			;;
+		--dev-dir=*)
+			DEV_DIR=${1#--dev-dir=}
+			[ -n "$DEV_DIR" ] || fail 1 "--dev-dir needs a directory"
+			;;
+		--store | --from)
+			[ $# -ge 2 ] && [ -n "$2" ] || fail 1 "$1 needs a directory"
+			STORE_OPT=$2
+			shift
+			;;
+		--store=* | --from=*)
+			STORE_OPT=${1#*=}
+			[ -n "$STORE_OPT" ] || fail 1 "$1 needs a directory"
+			;;
+		--metadata-dir)
+			[ $# -ge 2 ] && [ -n "$2" ] || fail 1 "--metadata-dir needs a directory"
+			METADATA_DIR=$2
+			shift
+			;;
+		--metadata-dir=*)
+			METADATA_DIR=${1#--metadata-dir=}
+			[ -n "$METADATA_DIR" ] || fail 1 "--metadata-dir needs a directory"
+			;;
+		--slot)
+			[ $# -ge 2 ] || fail 1 "--slot needs _a or _b"
+			SLOT_OPT=$(normalize_slot "$2") || fail 1 "invalid --slot '$2' (expected _a or _b)"
+			shift
+			;;
+		--slot=*)
+			SLOT_OPT=$(normalize_slot "${1#--slot=}") || fail 1 "invalid --slot '${1#--slot=}' (expected _a or _b)"
+			;;
+		-h | --help)
+			usage
+			exit 0
+			;;
+		--)
+			shift
+			break
+			;;
+		-*)
+			fail 1 "unknown option: $1 (see --help)"
+			;;
+		*)
+			fail 1 "unexpected argument: $1 (see --help)"
+			;;
+	esac
+	shift
+done
+[ $# -eq 0 ] || fail 1 "unexpected argument: $1 (see --help)"
+[ -z "$DEV_DIR" ] || [ -d "$DEV_DIR" ] || fail 1 "--dev-dir is not a directory: $DEV_DIR"
+[ -z "$METADATA_DIR" ] || [ -d "$METADATA_DIR" ] || fail 1 "--metadata-dir is not a directory: $METADATA_DIR"
+if [ -n "$STORE_OPT" ]; then
+	[ -d "$STORE_OPT" ] || fail 1 "backup set directory not found: $STORE_OPT"
+fi
+# Deliberately no log_init: status writes no log file.
+
+# Read-only: logging is stdout only (LOG_ENABLED stays 0).
+TMPWORK=$(mktemp -d "${TMPDIR:-/tmp}/skyward-status.XXXXXX") ||
+	fail 1 "cannot create a temporary directory"
+
+# ---------------------------------------------------------------------------
+# Small readers for image headers and TOML tables.
+
+# u32 at byte offset <offset> of <dev> (little-endian; arm64 and amd64).
+header_u32() {
+	hu_out=$(od -An -tu4 -j "$2" -N 4 "$1" 2>/dev/null | tr -d ' \t\r\n')
+	case $hu_out in
+		'' | *[!0-9]*) return 0 ;;
+	esac
+	printf '%s\n' "$hu_out"
+}
+
+# NUL-terminated cmdline at <offset>, up to <len> bytes; prints one line.
+read_cmdline() {
+	dd if="$1" bs=1 skip="$2" count="$3" 2>/dev/null |
+		tr '\0' '\n' | head -n 1 | tr -d '\r'
+}
+
+# Describe a boot/vendor_boot/dtbo partition. Sets PART_DESC (marker=... and
+# header/cmdline details) and PART_KIND (android-boot|vendor-boot|dtbo|unknown).
+describe_partition() {
+	dp_dev=$1
+	dp_magic=$(dd if="$dp_dev" bs=1 count=8 2>/dev/null | od -An -tx1 | tr -d ' \t\r\n')
+	PART_KIND=unknown
+	PART_DESC="marker=unknown"
+	case $dp_magic in
+		414e44524f494421)
+			# "ANDROID!" boot image header. header_version is at offset 40
+			# in both the v0 layout and the v2/v3/v4 layout; the cmdline is
+			# at 64 for v0/v1 and at 44 for v2 and later.
+			dp_ver=$(header_u32 "$dp_dev" 40)
+			case $dp_ver in
+				0 | 1) dp_off=64 ;;
+				*) dp_off=44 ;;
+			esac
+			dp_cmd=$(read_cmdline "$dp_dev" "$dp_off" 512)
+			PART_KIND=android-boot
+			PART_DESC="marker=android-boot header_version=${dp_ver:-unknown}"
+			if [ -n "$dp_cmd" ]; then
+				dp_esc=$(printf '%s' "$dp_cmd" | sed 's/"/\\"/g')
+				PART_DESC="$PART_DESC cmdline=\"$dp_esc\""
+				case $dp_cmd in
+					*erhai.boot=* | *erhai.root=* | *erhai.rootfs=*) PART_DESC="$PART_DESC linux_hint=yes" ;;
+				esac
+			fi
+			;;
+		564e4452424f4f54)
+			# "VNDRBOOT" vendor_boot header: header_version at 8, cmdline
+			# at 28 for v3/v4 (the layouts erhai uses).
+			dp_ver=$(header_u32 "$dp_dev" 8)
+			PART_KIND=vendor-boot
+			PART_DESC="marker=vendor-boot header_version=${dp_ver:-unknown}"
+			case $dp_ver in
+				3 | 4)
+					dp_cmd=$(read_cmdline "$dp_dev" 28 2048)
+					if [ -n "$dp_cmd" ]; then
+						dp_esc=$(printf '%s' "$dp_cmd" | sed 's/"/\\"/g')
+						PART_DESC="$PART_DESC cmdline=\"$dp_esc\""
+					fi
+					;;
+			esac
+			;;
+		d7b7ab1e*)
+			PART_KIND=dtbo
+			PART_DESC="marker=dtbo"
+			;;
+		'')
+			PART_DESC="marker=unreadable"
+			;;
+		*)
+			PART_DESC="marker=unknown first_bytes=$dp_magic"
+			;;
+	esac
+}
+
+# Print key=value for scalar keys of one TOML section, in file order.
+toml_dump_section() {
+	[ -r "$1" ] || return 0
+	awk -v sec="$2" '
+		/^[ \t]*\[/ {
+			hdr = $0
+			sub(/^[ \t]*\[+/, "", hdr)
+			sub(/\].*$/, "", hdr)
+			gsub(/[ \t]/, "", hdr)
+			insec = (hdr == sec)
+			next
+		}
+		insec && /^[ \t]*[A-Za-z0-9_.-]+[ \t]*=/ {
+			line = $0
+			sub(/^[ \t]*/, "", line)
+			sub(/[ \t\r]*$/, "", line)
+			sub(/[ \t]+#.*$/, "", line)
+			key = line
+			sub(/[ \t]*=.*$/, "", key)
+			val = line
+			sub(/^[^=]*=[ \t]*/, "", val)
+			gsub(/^"|"$/, "", val)
+			printf "%s=%s\n", key, val
+		}
+	' "$1"
+}
+
+dump_section() {
+	ds_file=$1
+	ds_sec=$2
+	if toml_has_section "$ds_file" "$ds_sec"; then
+		ds_kv=$(toml_dump_section "$ds_file" "$ds_sec" | tr '\n' ' ' | sed 's/[[:space:]]*$//')
+		[ -n "$ds_kv" ] || ds_kv='(no scalar keys)'
+		log "  [$ds_sec] $ds_kv"
+	else
+		log "  [$ds_sec] absent"
+	fi
+}
+
+# ---------------------------------------------------------------------------
+# 1. Active slot
+
+log "=== Skyward dual-boot status (read-only) ==="
+log "slot evidence:"
+slot_evidence_lines
+SLOT_EVIDENCE_QUIET=1
+resolve_slot
+
+# ---------------------------------------------------------------------------
+# 2. Android backup set: scan first (the partition report compares to it);
+#    the formatted list is printed after the partition report.
+
+STORE=
+if [ -n "$STORE_OPT" ]; then
+	STORE=$(CDPATH= cd -- "$STORE_OPT" && pwd) || fail 1 "cannot enter backup set directory: $STORE_OPT"
+else
+	STORE=$(android_image_dir_default 2>/dev/null || true)
+fi
+STORE_MISSING_NOTE="checked $ANDROID_IMAGE_DIR_INSTALLED and $SCRIPT_DIR/$ANDROID_IMAGE_DIR_LOCAL"
+
+BACKUP_REPORT=$TMPWORK/backup.report
+BACKUP_INCOMPLETE=0
+if [ -n "$STORE" ]; then
+	BACKUP_IMAGES=$TMPWORK/backup.images
+	: > "$BACKUP_IMAGES"
+	sums_bad_names=
+	sums_present=0
+	[ -f "$STORE/SHA256SUMS" ] && sums_present=1
+	for bn in $ANDROID_IMAGE_NAMES; do
+		bi=$STORE/$bn.img
+		if [ -f "$bi" ]; then
+			bsz=$(file_size "$bi" 2>/dev/null || true)
+			bsha=$(sha_of_file "$bi" 2>/dev/null || true)
+			if [ -n "$bsz" ] && [ -n "$bsha" ]; then
+				printf '%s\n' "$bsz" > "$TMPWORK/backup.size.$bn"
+				printf '%s\n' "$bsha" > "$TMPWORK/backup.sha.$bn"
+			fi
+			if [ -f "$STORE/SHA256SUMS" ]; then
+				if sums_check "$STORE" "$bn.img"; then
+					bsums="ok"
+				else
+					bsums="MISMATCH"
+				fi
+			else
+				bsums="no-manifest"
+			fi
+			printf '  %s: size=%s sha256=%s sums=%s\n' "$bn.img" "${bsz:-unknown}" "${bsha:-unknown}" "$bsums" >> "$BACKUP_IMAGES"
+			if [ "$bsums" = MISMATCH ]; then
+				sums_bad_names="${sums_bad_names}${sums_bad_names:+, }$bn.img"
+				printf '    SHA256SUMS error: %s\n' "$SUMS_ERROR" >> "$BACKUP_IMAGES"
+			fi
+		elif [ "$bn" = dtbo ]; then
+			printf '  dtbo.img: absent (optional)\n' >> "$BACKUP_IMAGES"
+		else
+			printf '  %s: MISSING\n' "$bn.img" >> "$BACKUP_IMAGES"
+			BACKUP_INCOMPLETE=1
+		fi
+	done
+	{
+		printf 'Android backup set: %s\n' "$STORE"
+		if [ "$sums_present" = 1 ]; then
+			if [ -z "$sums_bad_names" ]; then
+				printf '  SHA256SUMS: ok\n'
+			else
+				printf '  SHA256SUMS: MISMATCH (%s)\n' "$sums_bad_names"
+			fi
+		else
+			printf '  SHA256SUMS: absent (image digests shown for reference; no manifest to check)\n'
+		fi
+		cat "$BACKUP_IMAGES"
+	} > "$BACKUP_REPORT"
+else
+	printf 'Android backup set: not found (%s)\n' "$STORE_MISSING_NOTE" > "$BACKUP_REPORT"
+fi
+
+# ---------------------------------------------------------------------------
+# 3. Boot partitions of the active slot
+
+log ""
+log "boot partitions (active slot $SLOT):"
+missing_required=0
+boot_sha=
+init_sha=
+vendor_sha=
+dtbo_sha=
+boot_match=
+init_match=
+vendor_match=
+dtbo_match=
+overall=
+
+for pn in $BOOT_LABELS_ANDROID $BOOT_LABEL_DTBO; do
+	plabel="${pn}${SLOT}"
+	if ! ppath=$(resolve_part "$plabel"); then
+		if [ "$pn" = dtbo ]; then
+			log "  $plabel: absent (optional)"
+		else
+			log "  $plabel: MISSING"
+			missing_required=1
+		fi
+		continue
+	fi
+	psize=$(file_size "$ppath" 2>/dev/null || true)
+	psha=$(sha_of_part "$ppath" 2>/dev/null || true)
+	if [ -z "$psize" ] || [ -z "$psha" ]; then
+		log "  $plabel: unreadable ($ppath); run as root to read block partitions"
+		if [ "$pn" != dtbo ]; then
+			missing_required=1
+		fi
+		continue
+	fi
+
+	describe_partition "$ppath" "$pn"
+	case $pn in
+		boot) boot_sha=$psha ;;
+		init_boot) init_sha=$psha ;;
+		vendor_boot) vendor_sha=$psha ;;
+		dtbo) dtbo_sha=$psha ;;
+	esac
+
+	# Compare with the backup image (whole-partition hash, zero-padded when
+	# the image is shorter than the partition).
+	pmatch=
+	backup_status="no-backup-set"
+	if [ -n "$STORE" ] && [ -f "$TMPWORK/backup.sha.$pn" ]; then
+		bsz=$(cat "$TMPWORK/backup.size.$pn" 2>/dev/null)
+		bsha=$(cat "$TMPWORK/backup.sha.$pn" 2>/dev/null)
+		if [ "$bsz" = "$psize" ]; then
+			bexp=$bsha
+		elif [ -n "$bsz" ] && [ "$bsz" -lt "$psize" ]; then
+			bexp=$(sha_of_padded "$STORE/$pn.img" "$psize" 2>/dev/null || true)
+		else
+			bexp=
+		fi
+		if [ -n "$bexp" ]; then
+			printf '%s\n' "$bexp" > "$TMPWORK/pexpected.$pn"
+			if [ "$psha" = "$bexp" ]; then
+				backup_status="MATCH($pn.img)"
+				pmatch=1
+			else
+				backup_status="DIFFERS($pn.img)"
+				pmatch=0
+			fi
+		else
+			backup_status="unknown(backup-too-large)"
+			pmatch=0
+		fi
+	elif [ -n "$STORE" ]; then
+		if [ "$pn" = dtbo ]; then
+			backup_status="absent(optional)"
+		else
+			backup_status="MISSING"
+		fi
+	fi
+	case $pn in
+		boot) boot_match=$pmatch ;;
+		init_boot) init_match=$pmatch ;;
+		vendor_boot) vendor_match=$pmatch ;;
+		dtbo) dtbo_match=$pmatch ;;
+	esac
+
+	log "  $plabel: sha256=$psha size=$psize $PART_DESC backup=$backup_status"
+done
+
+if [ -n "$STORE" ]; then
+	if [ "$boot_match" = 1 ] && [ "$init_match" = 1 ] && [ "$vendor_match" = 1 ] &&
+		{ [ "$dtbo_match" = 1 ] || [ -z "$dtbo_match" ]; }; then
+		overall=MATCH
+	elif [ "$boot_match" = 0 ] || [ "$init_match" = 0 ] || [ "$vendor_match" = 0 ] || [ "$dtbo_match" = 0 ]; then
+		overall=DIFFERS
+	else
+		overall=UNKNOWN
+	fi
+	log "  android-boot-set: $overall (boot=${boot_match:-unknown} init_boot=${init_match:-unknown} vendor_boot=${vendor_match:-unknown} dtbo=${dtbo_match:-unknown})"
+fi
+
+# Print the Android backup set listing.
+while IFS= read -r bline; do
+	log "$bline"
+done < "$BACKUP_REPORT"
+
+# ---------------------------------------------------------------------------
+# 4. Skyward state
+
+log ""
+STATE_PATH=
+STATE_KNOWN=0
+STATE_REASON=
+if [ -n "$METADATA_DIR" ]; then
+	METADATA_ROOT=$METADATA_DIR
+	STATE_PATH=$(metadata_state_path)
+	STATE_KNOWN=1
+elif [ -n "$DEV_DIR" ]; then
+	METADATA_ROOT=$DEV_DIR/metadata
+	STATE_PATH=$(metadata_state_path)
+	STATE_KNOWN=1
+elif grep -qs ' /metadata ' /proc/mounts; then
+	METADATA_ROOT=/metadata
+	STATE_PATH=$(metadata_state_path)
+	STATE_KNOWN=1
+elif [ "$(id -u)" = 0 ]; then
+	METADATA_MOUNT_OPTS=ro
+	METADATA_MOUNTPOINT="/run/skyward-status-metadata.$$"
+	if metadata_root; then
+		STATE_PATH=$(metadata_state_path)
+		STATE_KNOWN=1
+	else
+		STATE_REASON="/metadata is not mounted and the metadata partition could not be mounted read-only (f2fs)${METADATA_ERROR:+: $METADATA_ERROR}"
+	fi
+else
+	STATE_REASON="/metadata is not mounted; run as root (read-only mount) or pass --metadata-dir"
+fi
+
+if [ "$STATE_KNOWN" != 1 ]; then
+	log "Skyward state: unavailable ($STATE_REASON)"
+elif [ ! -f "$STATE_PATH" ]; then
+	log "Skyward state: unavailable (no state file at $STATE_PATH)"
+elif [ ! -r "$STATE_PATH" ]; then
+	log "Skyward state: unavailable (state file not readable: $STATE_PATH; run as root)"
+else
+	log "Skyward state: $STATE_PATH"
+	occ=$(toml_get_top "$STATE_PATH" occupied)
+	top_extra=
+	awk_out=$(awk '
+		/^[ \t]*\[/ { exit }
+		/^[ \t]*[A-Za-z0-9_.-]+[ \t]*=/ {
+			line = $0
+			sub(/^[ \t]*/, "", line)
+			sub(/[ \t\r]*$/, "", line)
+			key = line
+			sub(/[ \t]*=.*$/, "", key)
+			if (key != "occupied") print line
+		}
+	' "$STATE_PATH" 2>/dev/null)
+	[ -z "$awk_out" ] || log "  top-level: $(printf '%s' "$awk_out" | tr '\n' ' ')"
+	log "  occupied: ${occ:-<absent>}"
+	dump_section "$STATE_PATH" system
+	dump_section "$STATE_PATH" system.set
+	dump_section "$STATE_PATH" saved
+	dump_section "$STATE_PATH" written
+	dump_section "$STATE_PATH" switching
+	dump_section "$STATE_PATH" store
+
+	# Does [written] still describe the active-slot partitions?
+	if toml_has_section "$STATE_PATH" written; then
+		w_found=0
+		w_checked=0
+		w_bad=0
+		for wk in boot init_boot vendor_boot dtbo; do
+			wv=$(toml_get_section "$STATE_PATH" written "$wk")
+			[ -n "$wv" ] || continue
+			w_found=1
+			w_checked=$((w_checked + 1))
+			case $wk in
+				boot) wa=$boot_sha ;;
+				init_boot) wa=$init_sha ;;
+				vendor_boot) wa=$vendor_sha ;;
+				dtbo) wa=$dtbo_sha ;;
+			esac
+			if [ -z "$wa" ] || [ "$wv" != "$wa" ]; then
+				w_bad=$((w_bad + 1))
+			fi
+		done
+		if [ "$w_found" != 1 ]; then
+			log "  written: section present but no known partition hashes"
+		elif [ "$w_bad" = 0 ]; then
+			log "  written: matches active-slot partitions ($w_checked hashes)"
+		else
+			log "  written: does NOT match active-slot partitions ($w_bad of $w_checked differ; partitions were changed outside Skyward)"
+		fi
+	else
+		log "  written: absent"
+	fi
+
+	# Does Skyward's [saved] Android boot set equal the backup set?
+	if ! toml_has_section "$STATE_PATH" saved; then
+		log "  saved-vs-backup: [saved] absent"
+	elif [ -z "$STORE" ] || [ "$BACKUP_INCOMPLETE" = 1 ]; then
+		log "  saved-vs-backup: backup set unavailable (missing or incomplete)"
+	else
+		s_found=0
+		s_checked=0
+		s_bad=0
+		for sk in boot init_boot vendor_boot dtbo; do
+			sv=$(toml_get_section "$STATE_PATH" saved "$sk")
+			[ -n "$sv" ] || continue
+			s_found=1
+			s_checked=$((s_checked + 1))
+			if [ -f "$TMPWORK/pexpected.$sk" ]; then
+				pe=$(cat "$TMPWORK/pexpected.$sk" 2>/dev/null)
+			else
+				pe=
+			fi
+			if [ -z "$pe" ] || [ "$sv" != "$pe" ]; then
+				s_bad=$((s_bad + 1))
+			fi
+		done
+		if [ "$s_found" != 1 ]; then
+			log "  saved-vs-backup: [saved] has no known boot hashes"
+		elif [ "$s_bad" = 0 ]; then
+			log "  saved-vs-backup: matches Android backup set ($s_checked hashes)"
+		else
+			log "  saved-vs-backup: DIFFERS from Android backup set ($s_bad of $s_checked hashes differ)"
+		fi
+	fi
+
+	# State against slot/partitions.
+	if [ -n "$occ" ]; then
+		sw_to=$(toml_get_section "$STATE_PATH" switching to)
+		sw_slot=$(toml_get_section "$STATE_PATH" switching slot)
+		if toml_has_section "$STATE_PATH" switching; then
+			log "  state-vs-slot: switch in progress to '${sw_to:-?}' on slot '${sw_slot:-?}' (occupied=$occ); Skyward resumes it on its next start"
+		else
+			log "  state-vs-slot: state says the other system occupies slot $occ"
+		fi
+		if [ "$overall" = MATCH ]; then
+			log "  state-vs-partitions: STALE — state says the other system occupies slot $occ, but boot/init_boot/vendor_boot match the Android backup set; restore the Android set and clear occupied with skyward-to-android"
+		elif [ "$overall" = DIFFERS ]; then
+			log "  state-vs-partitions: consistent — slot $occ does not hold the Android backup set (expected while the other system is installed)"
+		else
+			log "  state-vs-partitions: cannot compare (no usable Android backup set)"
+		fi
+	else
+		log "  state-vs-slot: state says the installed (Android) system is in the slot"
+		if [ "$overall" = MATCH ]; then
+			log "  state-vs-partitions: consistent — Android backup set is in the slot and occupied is unset"
+		elif [ "$overall" = DIFFERS ]; then
+			log "  state-vs-partitions: the slot does not match the Android backup set although occupied is unset"
+		else
+			log "  state-vs-partitions: cannot compare (no usable Android backup set)"
+		fi
+	fi
+fi
+
+# ---------------------------------------------------------------------------
+# 5. Bootloader control block in misc
+
+log ""
+mmisc=$(resolve_part misc 2>/dev/null || true)
+if [ -n "$mmisc" ] && bcb_peek_into "$mmisc" "$TMPWORK/misc"; then
+	mcmd=$(bcb_field_display "$TMPWORK/misc" "$BCB_COMMAND_OFFSET" "$BCB_COMMAND_LEN")
+	mmsg=$(bcb_field_display "$TMPWORK/misc" "$BCB_RECOVERY_OFFSET" "$BCB_RECOVERY_LEN")
+	mmsg=$(printf '%s' "$mmsg" | tr '\n' '|')
+	if [ -n "$mcmd" ]; then
+		log "misc BCB: command='$mcmd' recovery='${mmsg:-<empty>}' ($mmisc)"
+	else
+		log "misc BCB: empty ($mmisc)"
+	fi
+else
+	log "misc BCB: unavailable"
+fi
+
+log ""
+if [ "$missing_required" = 1 ]; then
+	fail 3 "one or more required boot partitions of slot $SLOT are missing or unreadable"
+fi
+log "status complete (read-only; nothing was written)"
+exit 0

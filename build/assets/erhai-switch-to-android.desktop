@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Switch to Android
+Comment=Restore the Android boot set and reboot from Debian
+Exec=sudo /usr/sbin/skyward-to-android
+Icon=system-reboot
+Terminal=true
+Categories=System;
+Keywords=android;dualboot;reboot;switch;skyward;

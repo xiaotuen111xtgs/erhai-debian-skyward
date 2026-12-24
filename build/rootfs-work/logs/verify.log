@@ -1,0 +1,270 @@
+verifying rootfs: debian-rootfs
+package inventory: /home/deepseekharness/debianforerhai/build/rootfs-work/packages-installed.tsv (1218 packages)
+
+== system integrity ==
+PASS  os-release: PRETTY_NAME="Debian GNU/Linux 13 (trixie)" VERSION_CODENAME=trixie 
+PASS  dpkg architectures: arm64 (no amd64/i386 packages)
+PASS  all packages in 'install ok installed' state
+
+== no Debian kernel / no Ubuntu-only packages / firmware left to overlay ==
+PASS  no Debian kernel packages installed
+PASS  /boot has no Debian kernel/initrd
+PASS  no snapd / Ubuntu-only packages
+PASS  base only: no erhai-* overlay packages installed yet
+PASS  no Debian firmware-* packages (firmware comes from overlay)
+PASS  /usr/lib/modules exists and is empty (ready for overlay)
+WARN  /usr/lib/firmware has 6 entries (overlay firmware present?)
+
+== Mesa 26.1.6 (Adreno 830 / freedreno) from trixie-backports ==
+PASS  version libgl1-mesa-dri = 26.1.6-1~bpo13+1
+PASS  version libegl-mesa0 = 26.1.6-1~bpo13+1
+PASS  version libgbm1 = 26.1.6-1~bpo13+1
+PASS  version libglx-mesa0 = 26.1.6-1~bpo13+1
+PASS  version mesa-libgallium = 26.1.6-1~bpo13+1
+PASS  version mesa-vulkan-drivers = 26.1.6-1~bpo13+1
+PASS  version mesa-va-drivers = 26.1.6-1~bpo13+1
+PASS  file /usr/lib/aarch64-linux-gnu/libvulkan_freedreno.so present
+PASS  file /usr/share/vulkan/icd.d/freedreno_icd.json present
+PASS  Mesa Adreno GL driver dri/kgsl_dri.so present
+PASS  Mesa Adreno GL driver dri/msm_dri.so present
+PASS  Adreno GL driver present
+PASS  package libdrm2 installed (2.4.124-2)
+PASS  package libdrm-amdgpu1 installed (2.4.124-2)
+PASS  package libvulkan1 installed (1.4.309.0-1)
+PASS  package libva2 installed (2.22.0-3)
+PASS  package libegl1 installed (1.7.0-1+b2)
+PASS  package libgles2 installed (1.7.0-1+b2)
+PASS  package libgl1 installed (1.7.0-1+b2)
+
+== PipeWire / WirePlumber / libcamera from trixie-backports ==
+PASS  version pipewire = 1.6.9-2~bpo13+1
+PASS  version pipewire-bin = 1.6.9-2~bpo13+1
+PASS  version pipewire-pulse = 1.6.9-2~bpo13+1
+PASS  version pipewire-alsa = 1.6.9-2~bpo13+1
+PASS  version pipewire-audio = 1.6.9-2~bpo13+1
+PASS  version wireplumber = 0.5.12-1~bpo13+1
+PASS  version libspa-0.2-bluetooth = 1.6.9-2~bpo13+1
+PASS  version libspa-0.2-libcamera = 1.6.9-2~bpo13+1
+PASS  version gstreamer1.0-pipewire = 1.6.9-2~bpo13+1
+PASS  version libcamera0.7 = 0.7.1-1~bpo13+1
+PASS  version libcamera0.8 = 0.8.0-4~bpo13+1
+PASS  version libcamera-ipa = 0.8.0-4~bpo13+1
+PASS  version libcamera-tools = 0.8.0-4~bpo13+1
+PASS  version gstreamer1.0-libcamera = 0.8.0-4~bpo13+1
+PASS  package pipewire-libcamera installed (1.6.9-2~bpo13+1)
+PASS  package alsa-ucm-conf installed (1.2.14-1)
+PASS  package alsa-utils installed (1.2.14-1)
+PASS  package pavucontrol installed (6.1-1)
+PASS  package gstreamer1.0-vaapi installed (1.26.2-1)
+PASS  package gstreamer1.0-plugins-bad installed (1.26.2-3+deb13u3)
+PASS  package gstreamer1.0-plugins-good installed (1.26.2-1+deb13u2)
+PASS  package gstreamer1.0-libav installed (1.26.2-1+deb13u1)
+PASS  package gstreamer1.0-gtk4 installed (0.13.5-1)
+PASS  package gstreamer1.0-gl installed (1.26.2-1+deb13u2)
+PASS  package gstreamer1.0-alsa installed (1.26.2-1+deb13u2)
+PASS  package python3-gst-1.0 installed (1.26.2-1)
+PASS  package vainfo installed (2.22.0+ds1-2)
+PASS  package vulkan-tools installed (1.4.304.0+dfsg1-1)
+PASS  package mesa-utils installed (9.0.0-2+b2)
+
+== GNOME desktop ==
+PASS  package gnome-core installed (1:48+2)
+PASS  package gdm3 installed (48.0-2)
+PASS  package gnome-shell installed (48.7-0+deb13u2)
+PASS  package gnome-session installed (48.0-1+deb13u1)
+PASS  package gnome-session-bin installed (48.0-1+deb13u1)
+PASS  package gnome-control-center installed (1:48.4-1~deb13u1)
+PASS  package gnome-settings-daemon installed (48.1-1)
+PASS  package gnome-keyring installed (48.0-1)
+PASS  package gnome-terminal installed (3.56.2-2)
+PASS  package nautilus installed (48.3-2)
+PASS  package gnome-software installed (48.3-2)
+PASS  package gnome-disk-utility installed (46.1-2+b1)
+PASS  package gnome-calculator installed (1:48.1-2+b1)
+PASS  package gnome-remote-desktop installed (48.1-4)
+PASS  package gnome-tweaks installed (46.1-1)
+PASS  package gnome-shell-common installed (48.7-0+deb13u2)
+PASS  package gnome-settings-daemon-common installed (48.1-1)
+PASS  package gnome-control-center-data installed (1:48.4-1~deb13u1)
+PASS  package xwayland installed (2:24.1.6-1)
+PASS  package xdg-desktop-portal-gnome installed (48.0-2)
+PASS  package firefox-esr installed (153.5.1esr-1~deb13u1)
+PASS  package desktop-base installed (13.0.4)
+PASS  package at-spi2-core installed (2.56.2-1+deb13u2)
+PASS  package gnome-session-xsession installed (48.0-1+deb13u1)
+PASS  package xserver-xorg installed (1:7.7+24+deb13u1)
+PASS  package xserver-xorg-input-libinput installed (1.5.0-1)
+PASS  package yelp installed (42.2-4+deb13u1)
+PASS  package ibus installed (1.5.32-2)
+PASS  package ibus-libpinyin installed (1.15.8-2)
+PASS  package fonts-noto-cjk installed (1:20240730+repack1-1)
+PASS  package fonts-noto-color-emoji installed (2.051-0+deb13u1)
+PASS  package upower installed (1.90.9-1)
+PASS  file /usr/bin/gnome-shell present
+PASS  file /usr/bin/gnome-terminal present
+PASS  file /usr/bin/nautilus present
+PASS  file /usr/bin/firefox-esr present
+PASS  file /usr/share/applications/firefox-esr.desktop present
+
+== erhai userspace package dependencies ==
+PASS  package network-manager installed (1.52.1-1)
+PASS  package bluez installed (5.82-1.1)
+PASS  package bluez-obexd installed (5.82-1.1)
+PASS  package wpasupplicant installed (2:2.10-24)
+PASS  package iw installed (6.9-1+b1)
+PASS  package rfkill installed (2.41.5-0+deb13u1)
+PASS  package wireless-regdb installed (2026.09.03-1~deb13u1)
+PASS  package modemmanager installed (1.24.0-1+deb13u1)
+PASS  package libqmi-glib5 installed (1.36.0-1)
+PASS  package libqmi-proxy installed (1.36.0-1)
+PASS  package libqmi-utils installed (1.36.0-1)
+PASS  package libqrtr-glib0 installed (1.2.2-1+b2)
+PASS  package libprotobuf-c1 installed (1.5.1-1)
+PASS  package libmbim-glib4 installed (1.32.0-1)
+PASS  package libmbim-proxy installed (1.32.0-1)
+PASS  package tuned installed (2.25.1-1)
+PASS  package tuned-ppd installed (2.25.1-1)
+PASS  package systemd-zram-generator installed (1.2.1-2)
+PASS  package iio-sensor-proxy installed (3.7-3)
+PASS  package libgudev-1.0-0 installed (238-6)
+PASS  package libpolkit-gobject-1-0 installed (126-2)
+PASS  package polkitd installed (126-2)
+PASS  package pkexec installed (126-2)
+PASS  package python3 installed (3.13.5-1)
+PASS  package python3-gi installed (3.50.0-4+b1)
+PASS  package python3-dbus installed (1.4.0-1)
+PASS  package python3-pyudev installed (0.24.3-1)
+PASS  package python3-numpy installed (1:2.2.4+ds-1)
+PASS  package libglib2.0-0t64 installed (2.84.4-3~deb13u5)
+PASS  package libglib2.0-bin installed (2.84.4-3~deb13u5)
+PASS  package gir1.2-glib-2.0 installed (2.84.4-3~deb13u5)
+PASS  package gir1.2-gtk-3.0 installed (3.24.49-3)
+PASS  package gir1.2-gtk-4.0 installed (4.18.6+ds-2)
+PASS  package libinput10 installed (1.28.1-1+deb13u1)
+PASS  package libinput-bin installed (1.28.1-1+deb13u1)
+PASS  package libinput-tools installed (1.28.1-1+deb13u1)
+PASS  package evtest installed (1:1.35-1+b1)
+PASS  package openssh-server installed (1:10.0p1-7+deb13u4)
+PASS  package openssh-client installed (1:10.0p1-7+deb13u4)
+PASS  package sudo installed (1.9.16p2-3+deb13u5)
+PASS  package chrony installed (4.6.1-3+deb13u2)
+PASS  package curl installed (8.14.1-2+deb13u7)
+PASS  package wget installed (1.25.0-2)
+PASS  package ca-certificates installed (20250419+deb13u1)
+PASS  package kmod installed (34.2-2)
+PASS  package e2fsprogs installed (1.47.2-3+b12)
+PASS  package f2fs-tools installed (1.16.0-1.1+b1)
+PASS  package exfatprogs installed (1.2.9-1+deb13u1)
+PASS  package ntfs-3g installed (1:2022.10.3-5+deb13u3)
+PASS  package dosfstools installed (4.2-1.2)
+PASS  package usbutils installed (1:018-2)
+PASS  package iproute2 installed (6.15.0-1)
+PASS  package libva-drm2 installed (2.22.0-3)
+PASS  package v4l-utils installed (1.30.1-1)
+PASS  package strace installed (6.13+ds-1)
+PASS  package htop installed (3.4.1-5)
+PASS  file /usr/libexec/upowerd present
+PASS  file /usr/bin/upower present
+PASS  file /usr/bin/glib-compile-schemas present
+PASS  file /usr/bin/systemd-hwdb present
+PASS  file /usr/sbin/tuned present
+PASS  file /usr/sbin/tuned-adm present
+PASS  file /usr/lib/systemd/system-generators/zram-generator present
+PASS  file /usr/lib/systemd/zram-generator.conf.d/50-erhai.conf present
+PASS  iio-sensor-proxy binary present
+PASS  power-profiles-daemon not installed; tuned-ppd provides it
+PASS  tuned-ppd Provides: power-profiles-daemon
+
+== users, passwords, sudo ==
+PASS  user erhai uid=1000 gid=1000 home=/home/erhai shell=/bin/bash
+PASS  group erhai gid=1000
+PASS  /home/erhai exists, owned 1000:1000
+PASS  erhai in group sudo
+PASS  erhai in group audio
+PASS  erhai in group video
+PASS  erhai in group render
+PASS  erhai in group input
+PASS  erhai in group plugdev
+PASS  erhai in group netdev
+PASS  erhai in group bluetooth
+PASS  erhai in group dialout
+PASS  erhai in group adm
+PASS  erhai in group systemd-journal
+PASS  erhai password hash set (yescrypt)
+PASS  root password hash set (yescrypt)
+PASS  passwd -S erhai: usable password (P)
+PASS  passwd -S root: usable password (P)
+PASS  /etc/sudoers grants %sudo (password required)
+PASS  no NOPASSWD sudo rules
+
+== identity, network, storage ==
+PASS  hostname erhai-debian
+PASS  /etc/hosts maps 127.0.1.1 erhai-debian
+PASS  /etc/hosts maps 127.0.0.1 localhost
+PASS  /etc/fstab has NO active root entry (initramfs mounts root rw)
+PASS  /etc/fstab mounts /proc
+PASS  /etc/fstab mounts /sys
+PASS  /etc/fstab mounts /dev/pts
+PASS  /etc/fstab mounts /run
+PASS  /dev /proc /sys directories exist
+PASS  /tmp mode 1777
+PASS  /etc/resolv.conf -> ../run/systemd/resolve/stub-resolv.conf (systemd-resolved)
+PASS  NetworkManager conf: dns=systemd-resolved
+PASS  NetworkManager conf: plugins=keyfile
+PASS  /etc/machine-id is empty (generated on first boot)
+PASS  symlink /var/lib/dbus/machine-id -> /etc/machine-id
+
+== GDM, serial console, services ==
+PASS  GDM WaylandEnable=true
+PASS  GDM autologin NOT enabled (interactive login)
+PASS  display-manager.service -> /lib/systemd/system/gdm3.service
+PASS  symlink /etc/systemd/system/getty.target.wants/serial-getty@ttyMSM0.service -> /usr/lib/systemd/system/serial-getty@.service
+PASS  symlink /etc/systemd/system/getty.target.wants/serial-getty@ttyS0.service -> /usr/lib/systemd/system/serial-getty@.service
+PASS  symlink /etc/systemd/system/getty.target.wants/getty@tty1.service -> /usr/lib/systemd/system/getty@.service
+PASS  service NetworkManager.service enabled (multi-user.target.wants -> /usr/lib/systemd/system/NetworkManager.service)
+PASS  NetworkManager-dispatcher enabled (D-Bus alias)
+PASS  service bluetooth.service enabled (bluetooth.target.wants -> /usr/lib/systemd/system/bluetooth.service)
+PASS  service ssh.service enabled (multi-user.target.wants -> /usr/lib/systemd/system/ssh.service)
+PASS  service systemd-resolved.service enabled (sysinit.target.wants -> /usr/lib/systemd/system/systemd-resolved.service)
+PASS  service chrony.service enabled (multi-user.target.wants -> /usr/lib/systemd/system/chrony.service)
+PASS  service tuned.service enabled (multi-user.target.wants -> /usr/lib/systemd/system/tuned.service)
+PASS  service tuned-ppd.service enabled (graphical.target.wants -> /usr/lib/systemd/system/tuned-ppd.service)
+PASS  service switcheroo-control.service enabled (graphical.target.wants -> /usr/lib/systemd/system/switcheroo-control.service)
+PASS  service accounts-daemon.service enabled (graphical.target.wants -> /usr/lib/systemd/system/accounts-daemon.service)
+PASS  service ModemManager.service enabled (multi-user.target.wants -> /usr/lib/systemd/system/ModemManager.service)
+PASS  service upower.service enabled (graphical.target.wants -> /usr/lib/systemd/system/upower.service)
+PASS  systemd-zram-generator generator installed (runs at boot; 50-erhai.conf present)
+
+== chrony NTS bootstrap (for erhai RTC reset) ==
+PASS  file /etc/chrony/nts-bootstrap-ubuntu.crt present
+PASS  file /etc/chrony/conf.d/ubuntu-nts.conf present
+PASS  file /etc/chrony/sources.d/ubuntu-ntp-pools.sources present
+PASS  chrony NTS pools configured
+PASS  chrony makestep 1 3 present
+
+== apt sources and pinning ==
+PASS  /etc/apt/sources.list: trixie + trixie-updates + trixie-backports + trixie-security (main contrib non-free-firmware)
+PASS  apt pinning: mesa 26.1.6-1~bpo13+1 (priority 990) + pipewire/wireplumber/libcamera backports
+PASS  apt Default-Release trixie
+PASS  no leftover mmdebstrap apt config
+PASS  no 00mmdebstrap leftover
+
+== locale, SSH, live chroot smoke tests ==
+PASS  locale en_US.UTF-8 generated
+PASS  locale zh_CN.UTF-8 generated
+PASS  default locale en_US.UTF-8
+PASS  sshd PermitRootLogin prohibit-password (default)
+PASS  sshd password login permitted for erhai
+PASS  chroot smoke: id -un erhai = erhai
+PASS  chroot smoke: dpkg -l works, gnome-shell installed
+PASS  chroot smoke: dpkg-query libgl1-mesa-dri = 26.1.6-1~bpo13+1
+PASS  chroot smoke: gnome-shell, firefox-esr, pipewire binaries executable
+PASS  chroot smoke: NetworkManager runs under qemu: 1.52.1
+
+== size ==
+PASS  rootfs size 3.97 GiB <= 7.50 GiB target
+INFO  packages=1218  rootfs_bytes=4260499796  rootfs_gib=3.97
+
+== SUMMARY ==
+PASS=236 FAIL=0 WARN=1
+RESULT: PASS (with 1 warnings)
