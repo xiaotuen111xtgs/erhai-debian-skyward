@@ -1,0 +1,50 @@
+name: source checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Shell syntax
+        run: |
+          for f in build/scripts/skyward-* build/scripts/erhai-gpu-diag \
+                   build/scripts/erhai-bt-diag build/scripts/erhai-bt-address \
+                   build/scripts/tests/*.sh build/verify/*.sh \
+                   build/overlay/install-overlay.sh \
+                   build/build-rootfs-image.sh build/pack/build-skyward-pack.sh \
+                   tools/release-assets.sh; do
+            [ -f "$f" ] || continue
+            sh -n "$f"
+          done
+
+      - name: Python syntax
+        run: |
+          python3 -m py_compile build/scripts/erhai-hw-diag \
+            build/scripts/erhai-compat-report build/scripts/erhai-mesa-a830-fix \
+            build/overlay/usr/sbin/erhai-sensors-import-registry \
+            build/overlay/usr/sbin/erhai-bt-address
+          find build -name '__pycache__' -type d -exec rm -rf {} + || true
+
+      - name: Release tool help
+        run: tools/release-assets.sh --help >/dev/null
+
+      - name: Compatibility analyzer self-test (synthetic facts + quick host probe)
+        run: sh build/scripts/tests/test-erhai-compat-report.sh
+
+      - name: Sensor registry import tests (synthetic persist)
+        run: sh build/verify/test-sensor-import.sh
+
+      - name: Check that large binaries are not committed
+        run: |
+          bad=$(find . -path ./.git -prune -o -type f -size +100M -print)
+          if [ -n "$bad" ]; then echo "files >100M in git:"; echo "$bad"; exit 1; fi
