@@ -1,4 +1,8 @@
-# Hardware / software status (2026-12-24)
+# Hardware / software status (2026-12-24, v1.0.0)
+
+> v1.0.0 is published at
+> <https://github.com/xiaotuen111xtgs/erhai-debian-skyward/releases/tag/v1.0.0>.
+> Keyboard/touch pen remain unknown; sensors pending confirmation.
 
 This page is the source of truth for what is known to work. It separates
 **tester-confirmed** results, **automated evidence**, and **unverified/manual**

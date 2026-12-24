@@ -16,7 +16,8 @@ a 40-feature compatibility scanner, and return-to-Android tooling.
 
 ## Release
 
-**v1.0.0** — see the [Releases page](https://github.com/xiaotuen111xtgs/erhai-debian-skyward/releases)
+**v1.0.0** (published 2026-12-24) — see the
+[v1.0.0 release](https://github.com/xiaotuen111xtgs/erhai-debian-skyward/releases/tag/v1.0.0)
 for the ready-to-flash images and checksums. Because GitHub limits a release asset
 to 2 GiB, the 2.34 GB Skyward zip is split into two parts:
 
