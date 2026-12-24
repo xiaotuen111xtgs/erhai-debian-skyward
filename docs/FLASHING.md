@@ -161,7 +161,7 @@ into an older install, also copy `compat/matrix.json` (see
 ## 9. Current known issues
 
 - Pogo keyboard/touchpad and touch pen are **unknown/untested**.
-- SSC sensors require the one-time persist import; confirm after reboot.
+- SSC sensors: import path hardened; tester reports the patched hardware works; confirm with `monitor-sensor`/`erhai-hw-diag`.
 - Camera preview is unverified (`csiphy 4 init fail`); `gnome-snapshot` and
   libcamera are installed.
 - `erhai-physical-platform.service` fails (early-initramfs VM identity correction

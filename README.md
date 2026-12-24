@@ -10,9 +10,9 @@ Skyward recovery. The port adds GPU/Bluetooth/sensor compatibility work for Debi
 a 40-feature compatibility scanner, and return-to-Android tooling.
 
 > **Status (2026-12-24):** The tester reports the patched hardware (GPU, Bluetooth,
-> display, battery, video, etc.) working; **the Pogo keyboard and the touch pen are
-> still unknown/untested**. SSC sensor import is pending final confirmation. See
-> [docs/STATUS.md](docs/STATUS.md) for the exact per-feature state and known issues.
+> display, battery, video, sensor import, etc.) working; **the Pogo keyboard and the
+> touch pen are still unknown/untested**. Record the final per-feature state with a
+> fresh `erhai-hw-diag` run. See [docs/STATUS.md](docs/STATUS.md).
 
 ## Release
 
