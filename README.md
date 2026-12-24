@@ -44,7 +44,7 @@ Asset list, hashes and split instructions: [release/ASSETS.md](release/ASSETS.md
 
 ## Quick start
 
-1. **Read [docs/FLASHING.md](docs/FLASHING.md)** and back up your Android boot set.
+1. **Read [docs/FLASHING.md](docs/FLASHING.md)** and back up your Android boot set. Especially for your boot.img, init_boot.img, dtbo.img, and vendor_boot.img so that you can reboot back to your Android.
 2. Flash the Skyward recovery (if not already on the vendor_boot-aware build):
    ```sh
    fastboot flash recovery skyward_erhai_los24_vendor.img
@@ -53,7 +53,8 @@ Asset list, hashes and split instructions: [release/ASSETS.md](release/ASSETS.md
 3. In Skyward: **Install → `debian13-skyward-erhai.zip`** → choose a 16 GB+ root area
    → wait for write/read-back → **Dual boot → Debian 13**.
 4. Login: user `erhai`, password `erhai` (root password `erhai`).
-5. Return to Android from Debian:
+5. Import your backup Android boot.img, init_boot.img, dtbo.img, vendor_boot.img to /usr/share/erhai-dualboot/android-custom in Debian so that you can reboot back to your Android.
+6. Return to Android from Debian:
    ```sh
    sudo skyward-to-android --dry-run
    sudo skyward-to-android
@@ -62,7 +63,7 @@ Asset list, hashes and split instructions: [release/ASSETS.md](release/ASSETS.md
    exact partition sizes. Custom kernels can be preserved via Skyward's saved store or
    `/usr/share/erhai-dualboot/android-custom/` — see
    [docs/CUSTOM-ANDROID.md](docs/CUSTOM-ANDROID.md).
-6. If Debian does not boot, recover with fastboot; see [docs/RECOVERY.md](docs/RECOVERY.md).
+7. If Debian does not boot, recover with fastboot; see [docs/RECOVERY.md](docs/RECOVERY.md).
 
 ## Documentation
 
