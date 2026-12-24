@@ -15,22 +15,28 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Shell syntax
+      - name: Shell syntax (sh)
         run: |
           for f in build/scripts/skyward-* build/scripts/erhai-gpu-diag \
                    build/scripts/erhai-bt-diag build/scripts/erhai-bt-address \
                    build/scripts/tests/*.sh build/verify/*.sh \
-                   build/overlay/install-overlay.sh \
-                   build/build-rootfs-image.sh build/pack/build-skyward-pack.sh \
-                   tools/release-assets.sh; do
+                   build/pack/build-skyward-pack.sh tools/release-assets.sh; do
             [ -f "$f" ] || continue
+            case "$f" in
+              *skyward-store-extract) continue ;;  # Python, checked below
+            esac
             sh -n "$f"
           done
+
+      - name: Shell syntax (bash)
+        run: |
+          bash -n build/overlay/install-overlay.sh build/build-rootfs-image.sh
 
       - name: Python syntax
         run: |
           python3 -m py_compile build/scripts/erhai-hw-diag \
             build/scripts/erhai-compat-report build/scripts/erhai-mesa-a830-fix \
+            build/scripts/skyward-store-extract \
             build/overlay/usr/sbin/erhai-sensors-import-registry \
             build/overlay/usr/sbin/erhai-bt-address
           find build -name '__pycache__' -type d -exec rm -rf {} + || true
