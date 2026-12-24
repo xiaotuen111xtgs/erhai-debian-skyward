@@ -21,7 +21,7 @@ sha256sum -c SHA256SUMS.assets
 | `erhai-tools.tar.gz` | 897,668 | `4b2560eeec857194f922c3c10883a5d8d39d94afe3fc568de086868eb4242f62` | `wrap_init_boot`, `system-init`, Rust source, README |
 | `debian13-skyward-erhai.manifest.json` | 885 | `b5115fac588b043f681bb55f9f0ee2cfa1fee4a734988e4c416cf196fc27b82e` | package manifest (sizes/hashes of the zip entries) |
 | `skyward-vendor-boot.patch` | 29,300 | `b38521b1039e702a26e0135f7956d69b88b64ea8dd61f8e4d4701002578b52c3` | delta against AHin16/Skyward `0.6.1_Hinser` |
-| `release-SHA256SUMS` | 8,029 | `da4189b69bbb478fc92af812154bd8176072084619608869af4ce6198877e19f` | hashes of the 77 small release files in this repository's `release/` |
+| `release-SHA256SUMS` | 8,029 | `da4189b69bbb478fc92af812154bd8176072084619608869af4ce6198877e19f` | original 77-entry release manifest (4 entries are the Android backup images inside `android-backup.tar.zst`) |
 | `SHA256SUMS.assets` | 929 | (not self-listed) | hashes of all assets above |
 
 ### Reassemble the Skyward zip
@@ -88,7 +88,13 @@ the large binaries.
 
 ## Hashes of the release in this repository
 
-`release/SHA256SUMS` lists the 77 small files (scripts, tools, evidence,
-manifest, patch). In the source repository, `release/ASSETS.md` and
-`release/SHA256SUMS.assets` are the asset-level record; `SHA256SUMS` inside the
-source tree may additionally omit files that are release-asset-only.
+`release/SHA256SUMS` (`release-SHA256SUMS` asset) is the original 77-entry
+manifest of the release directory. Four entries are the Android backup images
+(`erhai-dualboot-scripts/android-backup/{boot,init_boot,vendor_boot,dtbo}.img`),
+which are published inside `android-backup.tar.zst` rather than committed to
+git; the repository carries the other 73 files plus docs and
+`release/SHA256SUMS.assets`. To verify the original manifest against the
+release, extract `android-backup.tar.zst` into
+`erhai-dualboot-scripts/android-backup/` (or pass `--ignore-missing` for the
+files not present). `release/SHA256SUMS.assets` is the asset-level record for
+the release downloads.

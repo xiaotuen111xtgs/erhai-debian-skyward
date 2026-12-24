@@ -49,5 +49,6 @@ OnePlus Pad 2 Pro (`erhai` / OPD2413), using the unchanged Ubuntu erhai kernel /
 ### Verification
 
 rootfs 68/68; package 19/19; QEMU boot to login; 826 script checks / 9 files;
-sensor-import 15; BT bind on Python 3.13.5 and 3.14.4; release 77/77; release
+sensor-import 15; BT bind on Python 3.13.5 and 3.14.4; original release manifest
+77/77 (the four Android backup images ship in `android-backup.tar.zst`); release
 assets verified via `SHA256SUMS.assets`.
