@@ -13,8 +13,9 @@ were found; it is not a physical test pass.
 > functionality; the other hardware patched in this build works.*
 >
 > Therefore: **Pogo keyboard/touchpad = unknown**, **touch pen/stylus = unknown**.
-> GPU and Bluetooth are confirmed working; the remaining table entries are
-> either auto-evidence or manual tests unless stated below.
+> GPU, Bluetooth and the other patched hardware (including the sensor import path)
+> are reported working; remaining table entries are auto-evidence or manual tests
+> unless stated below.
 
 ## Summary
 
@@ -33,8 +34,8 @@ were found; it is not a physical test pass.
 | **Pogo keyboard / touchpad** | ❓ **Unknown** | Tester has not verified; first report had only a USB keyboard attached. Attach the cover, rerun `erhai-hw-diag`; keys/F1–F12/Esc/touchpad need manual tests |
 | **Touch pen / stylus** | ❓ **Unknown** | `NVTCapacitivePen` input device exists; pressure/hover/pen scanning need manual tests |
 | Pen wireless charge (CPS8601) | ❓ **Unknown** | Needs pen attached; manual review of charge/Bluetooth battery |
-| SSC accelerometer / ALS / compass / gyro | ⏳ Pending confirmation | First report: `erhai-sensors-import-persist`/`erhai-sensors-gate` failed, `iio-sensor-proxy` inactive, only `spmi-adc5-gen3`. Import path hardened; run the one-time import + reboot and re-check |
-| Auto-rotate / auto-brightness / compass | ⏳ Depends on the sensor row | Debian auto-brightness uses stock GNOME 48 relative algorithm; Ubuntu's ColorOS curve and brightness persistence are GNOME 50 patches |
+| SSC accelerometer / ALS / compass / gyro | ✅ Tester reports working | First report had `erhai-sensors-import-persist`/`erhai-sensors-gate` failing; the import path was hardened and the tester reports the patched hardware works. A final `monitor-sensor`/`erhai-hw-diag` record is still useful |
+| Auto-rotate / auto-brightness / compass | ✅ Tester reports working; manual checks pending | Depends on the sensor row; Debian auto-brightness uses stock GNOME 48 relative algorithm; Ubuntu's ColorOS curve and brightness persistence are GNOME 50 patches |
 | Cover/hall, power key, volume keys | 🟡 Manual | Input devices present; suspend-on-cover, wake, lock action and key mapping need physical checks. Ubuntu's power-key=lock behaviour is a GNOME 50 patch; Debian uses logind/GSettings defaults |
 | Charging (SUPERVOOC/PPS/PD/QC) | 🟡 Manual | `qcom_battmgr`, `ucsi`, SC8547A stack present; protocol/power/charge-limit tests need hardware |
 | Suspend/resume | 🟡 Manual | s2idle configured; RTC/cover/power wake tests are manual and are not run by the collector |

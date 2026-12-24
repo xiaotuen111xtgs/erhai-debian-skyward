@@ -36,7 +36,7 @@ OnePlus Pad 2 Pro (`erhai` / OPD2413), using the unchanged Ubuntu erhai kernel /
 ### Known issues
 
 - **Pogo keyboard/touchpad and touch pen: unknown/untested** (tester report).
-- SSC sensors: one-time persist import + reboot confirmation pending.
+- SSC sensors: import path hardened; tester reports the patched hardware works; record final state with `erhai-hw-diag`.
 - Camera preview unverified (`csiphy 4 init fail`); nodes and Snapshot present.
 - `erhai-physical-platform.service` fails: Ubuntu early-initramfs VM-identity
   correction not ported (outside the 40-row table).

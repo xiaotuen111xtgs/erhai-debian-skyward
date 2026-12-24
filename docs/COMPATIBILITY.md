@@ -100,7 +100,7 @@ sudo reboot
 
 Check `systemctl status erhai-sensors-rpcd erhai-sensors-gate iio-sensor-proxy`,
 `ssccli --sensor=accelerometer --timeout=5`, `monitor-sensor`. If it fails, send
-`/run/erhai-sensors-persist.log` + the unit journal. Confirmation pending.
+`/run/erhai-sensors-persist.log` + the unit journal. The tester reports the patched hardware works; a fresh `erhai-hw-diag` run records the final state.
 
 ## Static study headline
 
