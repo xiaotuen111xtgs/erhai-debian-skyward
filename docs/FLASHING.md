@@ -4,11 +4,11 @@ This describes the **v1.0.0 release** (2026-12-24). Read the whole page before
 flashing; unlocking/flashing/partitioning can wipe data. Keep a backup of
 Android and of important files.
 
-## 1. Requirements
+## 1. Requirements and suggestions
 
 - OnePlus Pad 2 Pro (`erhai` / OPD2413), unlocked bootloader.
-- A **LineageOS 24 vendor/boot stack** as the installed Android system. The
-  Skyward recovery in this release is built for that stack.
+- A **LineageOS 24 vendor/boot stack** as the installed Android system is ***suggested***. The
+  Skyward recovery in this release is built for that stack. For ColorOS or other custom ROM users, use it carefully since no test was implemented beyond LineageOS 24.
 - `adb`/`fastboot` on a host; KernelSU root on Android for copying files
   (optional if Skyward's own ADB is root).
 - The release assets from the [Releases page](https://github.com/xiaotuen111xtgs/erhai-debian-skyward/releases):
@@ -40,7 +40,7 @@ The 8 GB rootfs image is inside the zip; there is no separate rootfs download.
 
 ## 3. Back up Android and know your slot
 
-Use the Android-side helper (root), or copy the four active-slot partitions:
+Use the Android-side helper (root), or copy the four active-slot partitions (boot.img, init_boot.img, dtbo.img, and vendor_boot.img):
 
 ```sh
 adb push erhai-dualboot-scripts/skyward-backup-android /data/local/tmp/
@@ -50,7 +50,7 @@ adb shell su -c 'sh /data/local/tmp/skyward-backup-android'
 
 The release's `android-backup.tar.zst` contains the **stock** LOS24 set; if you
 installed a custom kernel, keep your own backup as well (see
-[CUSTOM-ANDROID.md](CUSTOM-ANDROID.md)). boot.img, init_boot.img, dtbo.img, and vendor_boot.img are also of paramount importance for turning back to your Android.
+[CUSTOM-ANDROID.md](CUSTOM-ANDROID.md)).
 
 Check the active slot before any fastboot write:
 
