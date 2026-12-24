@@ -50,7 +50,7 @@ adb shell su -c 'sh /data/local/tmp/skyward-backup-android'
 
 The release's `android-backup.tar.zst` contains the **stock** LOS24 set; if you
 installed a custom kernel, keep your own backup as well (see
-[CUSTOM-ANDROID.md](CUSTOM-ANDROID.md)).
+[CUSTOM-ANDROID.md](CUSTOM-ANDROID.md)). boot.img, init_boot.img, dtbo.img, and vendor_boot.img are also of paramount importance for turning back to your Android.
 
 Check the active slot before any fastboot write:
 
@@ -62,6 +62,9 @@ fastboot getvar current-slot
 
 Use the reported suffix in every fastboot command (`boot_a` or `boot_b`).
 Our switch script detects the slot automatically and supports both.
+
+
+
 
 ## 4. Flash the Skyward recovery and install Debian
 
@@ -114,7 +117,7 @@ If the import fails, send `/run/erhai-sensors-persist.log` and
 `journalctl -b -u erhai-sensors-import-persist.service -u erhai-sensors-gate.service`.
 
 ## 6. Return to Android
-
+Import your boot.img, init_boot.img, dtbo.img, vendor_boot.img to /usr/share/erhai-dualboot/android-custom in Debian so that you can reboot back to your Android.
 ```sh
 sudo skyward-to-android --dry-run     # plan only, writes nothing
 sudo skyward-to-android               # write + verify + clear Skyward state + reboot
