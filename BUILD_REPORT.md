@@ -383,7 +383,7 @@ It does not validate erhai display/touch/GPU/WiFi/etc.
 
 ### 6.6 Script tests
 
-`sh build/scripts/tests/run-tests.sh` — **748 checks, 0 failed** (`build/scripts/tests-run.log`):
+`sh build/scripts/tests/run-tests.sh` — **826 checks, 0 failed** (`build/scripts/tests-run.log`):
 
 | Test file | Checks |
 |---|---:|

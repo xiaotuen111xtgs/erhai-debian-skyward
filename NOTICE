@@ -1,0 +1,203 @@
+Third-party notices
+===================
+
+Original integration code: Copyright (C) 2026 yzddmr6.
+
+The GPL-2.0-only license in LICENSE covers original integration code unless a
+file states otherwise. It does not replace third-party licenses or grant rights
+to firmware. File-level notices and original authorship remain applicable.
+
+Linux kernel
+------------
+The kernel is maintained separately. Its COPYING, LICENSES, file-level SPDX
+identifiers and authorship are retained. kernel/source.json records the selected
+revision, upstream baseline and configuration location.
+
+Upstream kernel: https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/
+
+Platform sources and references
+-------------------------------
+ROCKNIX supplies SM8750 platform patches used by this port:
+https://github.com/ROCKNIX/distribution
+
+OnePlus vendor sources inform board wiring and device protocols:
+https://github.com/OnePlusOSS/android_kernel_modules_and_devicetree_oneplus_sm8750
+
+LineageOS provides an additional reference for erhai device configuration:
+https://github.com/LineageOS/android_device_oneplus_erhai
+
+The Xiaomi Pad 6 Pro Linux project provided build and recovery design references,
+sensor-stack integration experience and patches:
+https://github.com/yzddmr6/xiaomipad-6pro-mainline
+
+The MIT-licensed TuneD profile layout, PPD service mount and zram policy
+structure are adapted from yzddmr6/xiaomipad-8pro-mainline, TuneD integration
+commit 0a7914dc8adaeab45db847343b924c446000295a. Board frequencies are defined
+separately for erhai; file-level MIT notices are preserved.
+https://github.com/yzddmr6/xiaomipad-8pro-mainline
+
+Graphics, audio and sensors
+--------------------------
+Mesa and its device-table patch retain upstream authorship and licenses;
+packaging/mesa/shared/mesa/source.json identifies the inputs, and Mesa's docs/license.rst
+and file notices apply. See docs/GRAPHICS.md for the integration boundary.
+Project source: https://gitlab.freedesktop.org/mesa/mesa
+
+AudioReach topology inputs are recorded in packaging/audio/source.json.
+The upstream BSD license accompanies the generated audio package. A compiled
+topology is not proprietary DSP firmware.
+Project source: https://github.com/linux-msm/audioreach-topology
+
+The sensor stack uses hexagonrpc, libssc and iio-sensor-proxy. Original sources,
+patch notices and the source records under packaging/sensors retain their
+respective licenses. A project package name does not relicense its contents.
+
+* hexagonrpc: https://github.com/linux-msm/hexagonrpc
+* libssc: https://codeberg.org/DylanVanAssche/libssc
+* iio-sensor-proxy: https://gitlab.freedesktop.org/hadess/iio-sensor-proxy
+
+Build tools and distribution packages
+-------------------------------------
+AOSP mkbootimg and AVB tools retain their upstream licenses. BusyBox and Ubuntu
+packages retain their own copyright and licensing notices. Binary deliveries
+must include the corresponding source information and materials required by
+their licenses. Upstream Ubuntu images and full stock ROMs are not mirrored here.
+
+Root filesystems include Mozilla's Firefox package unmodified; it retains
+Mozilla's licenses and trademark terms. The Mozilla APT configuration in
+packaging/erhai-firefox is based on TheMojoMan's oneplus-erhai-ubuntu:
+https://github.com/TheMojoMan/oneplus-erhai-ubuntu
+The browser MIME defaults follow the Xiaomi Pad 8 Pro integration.
+https://github.com/yzddmr6/xiaomipad-8pro-mainline/blob/c9d5a315e9ac4f892607875b48f81a0b139a2a21/packaging/piano-ubuntu-desktop/etc/xdg/mimeapps.list
+
+Firmware and device data
+-----------------------
+Qualcomm, OnePlus and Awinic binaries are separate from the project's code
+license. packaging/firmware-manifest.json records per-file provenance and hashes;
+packaging/firmware/README.md records their source versions
+and vendor terms. The project GPL does not relicense these binaries.
+
+packaging/boot-reference/ contains four unmodified stock OTA images used only
+as build references. Its source.json records the official OTA and per-image
+hashes; the original vendor and third-party terms still apply. These reference
+images remain separate from the project code license.
+
+Factory calibration, device addresses, credentials and private keys are not
+shared firmware. They must come from the user's own device or be generated for
+that installation, and must not appear in public images or source history.
+
+Installation conversion tool
+----------------------------
+packaging/install-tools/ext2simg.c is the unchanged AOSP e2fsprogs converter,
+Copyright (C) 2016 The Android Open Source Project, under Apache-2.0. Its exact
+source revision and Ubuntu library inputs are recorded in the adjacent
+source.json. The downloaded libraries retain their own copyright and licenses.
+
+Desktop feature reuse
+---------------------
+Resources: Ubuntu 1.10.2-0ubuntu3.1 with the five generic patches and backport
+from yzddmr6/xiaomipad-8pro-mainline, commit 80010271a747207751a8d11cf1553abb204c685d.
+The application and patches retain GPL-3.0-or-later and their original authors.
+The authoritative source recipe is referenced by packaging/resources/source.json.
+Waydroid installation documentation and the UPower CHARGE_LIMIT integration
+follow yzddmr6/xiaomipad-8pro-mainline v1.1.1 (MIT); hardware matching is local.
+
+GunyahVM favorite migration
+---------------------------
+The favorite helper, GSettings migration key and autostart entry originate in
+https://github.com/yzddmr6/xiaomipad-8pro-mainline
+commits 6f377053a29fcc5688fe10bd84ab55f111a1013e and
+71342ec3392264261e4cdca0f71c83ebe44d336e (MIT, Copyright 2026 yzddmr6).
+The append-once algorithm is retained. Device integration changes the schema
+and installed path to erhai, declares the Python introspection dependencies,
+and omits the legacy autostart phase so the systemd XDG generator can launch it.
+The MIT license is shipped as gunyahvm-favorite.COPYING in the support package.
+
+Snap prompting capability condition
+-----------------------------------
+The user-service condition is reused from
+https://github.com/yzddmr6/xiaomipad-6pro-mainline
+commit 0124be288244f9018b8ee10617df3d0a5bf5f789. Only the device-specific
+drop-in filename changes. The daemon is skipped when the kernel does not
+provide the AppArmor notification socket.
+
+Input Method Panel
+------------------
+packaging/shared-text-input is maintained in yzddmr6/xiaomipad-8pro-mainline
+(device/text-input, MIT unless a file states otherwise) and kept byte-identical
+here. Its kimpanel GNOME Shell extension is
+https://github.com/wengxt/gnome-shell-extension-kimpanel at
+b1e7718f445666cbe4e19ead8422f316e8cb3e39 (Weng Xuetian and contributors,
+GPL-2.0-or-later; COPYING is installed beside it), laid out as its CMake
+install does.
+The tablet on-screen keyboard extension (osk-tablet@tablet-linux,
+GPL-2.0-or-later) is Ethan13322836698's contribution in PR #35; its commits
+are imported with their authorship.
+
+Host Mesa packages and release transactions
+------------------------------------------
+The common Ubuntu Mesa packaging lock, build and transaction tools are imported
+from yzddmr6/xiaomipad-8pro-mainline, commit a1d1cf180487ec425c471cca7ea6f2b92958d724.
+File hashes and original licenses are retained in packaging/mesa/provenance.json
+and the imported source files. The OnePlus transition and image integration are
+maintained here; the common implementation is maintained in the source repository.
+
+NPU runtime (packaging/npu, tools/build-npu.py): Qualcomm FastRPC from
+https://github.com/qualcomm/fastrpc (BSD-3-Clause, see upstream LICENSE.txt);
+llama.cpp from https://github.com/ggml-org/llama.cpp (MIT); one build-only CMake patch removes compiler/linker command notes before SWIV generation. Fixed revisions and archive identities are in packaging/npu/sources.json.
+The local hybrid demo and packaging are MIT. Hexagon SDK is a build-time input
+from snapdragon-toolchain/hexagon-sdk; it is not included in runtime packages.
+Qwen3-0.6B weights are Apache-2.0 (Qwen team), converted to GGUF by Unsloth.
+Stock DSP shells and libraries are included under firmware/npu with source identities.
+They are Qualcomm/vendor property; no redistribution permission has been obtained,
+and they will be removed upon request from the rights holder.
+
+Mesa ir3 helper ordering prerequisite: Job Noorman, upstream 87afb02bc7e54e6b47da4339a7b805e77751c9b7, MIT; imported without modification in packaging/mesa/shared/mesa/ir3-float-helper-order.patch.
+
+Erhai Torch is adapted from TheMojoMan/oneplus-erhai-ubuntu,
+main/oneplus-erhai-torch at 96effff03041, by TheMojoMan. The source package
+does not specify a separate license for the extension.
+
+OnePlus Pencil docking and BLE connection flow adapted from TheMojoMan,
+oneplus-erhai-ubuntu at 0d66f9765ca7, main/oneplus-erhai-pen. That package
+does not declare a separate license. BlueZ handles the GATT Battery Service.
+
+Rear Focus Camera uses the Tenengrad metric and coarse/fine lens sweep from
+TheMojoMan's ErhaiCam, main/oneplus-erhai-erhaicam/src/erhai-cam.cpp at
+02d3561952de (GPL-2.0-only), based on CFM880/nabu-camera's nabu-autofocus.
+
+Community integration: PR #18 and #19 by yzddmr6 (dc4a10b, 4fcf17c), with Devin attribution retained; PR #21 by JackJunbao (e2b7808), with Tencent Hunyuan attribution retained. Sources: https://github.com/yzddmr6/onepluspad-2pro-mainline/pulls
+
+Screen-relative speaker routing follows zczyh0922's design and Erhai slot map: https://github.com/yzddmr6/onepluspad-2pro-mainline/issues/24 . The Piano slot map remains the board's own UCM mapping.
+
+Ambient brightness curve support: GreenTeodoro839, Xiaomi Pad 8 Pro PR #23 (824269d), https://github.com/yzddmr6/xiaomipad-8pro-mainline/pull/23 ; original patch authors and trailers retained in the shared GNOME recipe.
+
+--------------------------------------------------------------------------------
+Debian 13 + Skyward dual-boot port (this repository)
+--------------------------------------------------------------------------------
+
+Debian 13 rootfs assembly, Skyward vendor_boot-aware recovery extension,
+return-to-Android switch/diagnostic scripts, 40-feature compatibility scanner,
+Mesa A830 / Bluetooth / sensor compatibility work and documentation:
+Copyright (C) 2026 xiaotuen111xtgs and contributors.
+SPDX-License-Identifier: GPL-2.0-only unless a file states otherwise.
+
+This repository is a derivative of the Ubuntu 26.04 erhai port
+(https://github.com/yzddmr6/onepluspad-2pro-mainline). The GPL-2.0-only
+integration code, kernel, firmware, vendor blobs and third-party components
+retain their original authors and licenses; see the upstream LICENSE/NOTICE and
+file headers. Firmware is not relicensed by this project.
+
+Skyward recovery is based on AHin16/skyward 0.6.1_Hinser
+(https://github.com/AHin16/skyward) and kirklin/skyward
+(https://github.com/kirklin/skyward); the vendor_boot-aware extension is in
+skyward-vendor-boot.patch and build/skyward-ours.
+
+The released binaries (Skyward zip, rootfs image, recovery, init_boot, tools)
+include GPL-2.0 components; corresponding source is in this repository plus the
+upstream inputs listed in docs/BUILDING.md. Firmware and vendor images are
+redistributed under the terms of their original sources.
+
+The per-unit SSC sensor registry and Android boot images are machine data and
+are not part of this repository; the release includes the stock LOS24 restore
+set for emergency recovery only.
