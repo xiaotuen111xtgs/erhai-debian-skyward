@@ -7,6 +7,7 @@ from datetime import datetime
 import fcntl
 import os
 from pathlib import Path
+import sys
 import time
 
 import gi
@@ -19,6 +20,14 @@ from gi.repository import Gio, GLib, Gst, GstVideo, Gtk
 REAR = '/base/soc@0/cci@ac7b000/i2c-bus@1/camera@36'
 FOCUS_ABSOLUTE = 0x009a090a
 GET_CTRL, SET_CTRL = 0xc008561b, 0xc008561c
+# Two frames (~70 ms at 30 fps) after each VCM move so the lens has settled
+# before the Tenengrad score is taken. 1.1.2: focus sweeps on the erhai tablet
+# were sometimes scored while the VCM was still moving.
+SETTLE_FRAMES = 2
+
+
+def log(message):
+    print(f'[focus-camera {time.strftime("%H:%M:%S")}] {message}', file=sys.stderr, flush=True)
 
 
 def lens_control(fd, request, position=0):
@@ -47,6 +56,7 @@ class Camera(Gtk.Application):
         super().__init__(application_id='io.github.erhai.FocusCamera')
         self.window = self.pipe = self.fd = self.capture = None
         self.positions = []
+        self.wait_frames = 0
         self.timer = 0
 
     def do_activate(self):
@@ -130,6 +140,7 @@ class Camera(Gtk.Application):
         u = (x - (w - 320 * scale) / 2) / (320 * scale)
         v = (y - (h - 240 * scale) / 2) / (240 * scale)
         if 0 <= u <= 1 and 0 <= v <= 1:
+            log(f'tap at ({u:.3f}, {v:.3f})')
             self.sweep((u, v))
 
     def sweep(self, point):
@@ -140,13 +151,16 @@ class Camera(Gtk.Application):
                 node = next(p.parent.name for p in Path('/sys/class/video4linux').glob('v4l-subdev*/name')
                             if p.read_text().strip() == 'cn3927 focus')
                 self.fd = os.open('/dev/' + node, os.O_RDWR | os.O_CLOEXEC)
+                log(f'opened /dev/{node} for cn3927 focus')
             self.previous = lens_control(self.fd, GET_CTRL)
             self.point = point
             self.fine = False
+            log(f'sweep start: point={point} previous_focus={self.previous}')
             self.start_positions([*range(0, 1023, 128), 1023])
             self.status.set_text('正在对焦')
         except (StopIteration, OSError) as error:
             self.positions = []
+            log(f'focus motor unavailable: {error}')
             self.status.set_text(f'对焦马达不可用 {error}')
 
     def start_positions(self, positions):
@@ -155,8 +169,10 @@ class Camera(Gtk.Application):
         self.move()
 
     def move(self):
-        lens_control(self.fd, SET_CTRL, self.positions[0])
-        self.settle = True
+        position = self.positions[0]
+        lens_control(self.fd, SET_CTRL, position)
+        self.wait_frames = SETTLE_FRAMES
+        log(f'move focus_absolute={position} (settle {SETTLE_FRAMES} frames)')
 
     def frame(self):
         if self.capture is not None:
@@ -171,8 +187,8 @@ class Camera(Gtk.Application):
             return True
         if not self.positions:
             return True
-        if self.settle:
-            self.settle = False
+        if self.wait_frames > 0:
+            self.wait_frames -= 1
             return True
         buf = sample.get_buffer()
         info = GstVideo.VideoInfo.new_from_caps(sample.get_caps())
@@ -186,17 +202,23 @@ class Camera(Gtk.Application):
                 return True
             high, best = max(self.scores)
             low = min(self.scores)[0]
+            log('coarse scores: ' + ' '.join(f'{p}:{s:.3e}' for s, p in self.scores))
+            log(f'coarse best={best} high={high:.3e} low={low:.3e}')
             if not self.fine and (high - low < 5e-5 or high < low * 1.15):
                 lens_control(self.fd, SET_CTRL, self.previous)
+                log(f'low detail (high-low={high-low:.3e}); restored focus {self.previous}')
                 self.status.set_text('画面细节不足，已恢复焦点')
             elif not self.fine:
                 self.fine = True
+                log(f'fine sweep around {best}')
                 self.start_positions(sorted({min(1023, max(0, best + n)) for n in (-64, 0, 64)}))
             else:
                 lens_control(self.fd, SET_CTRL, best)
+                log(f'focus set to best={best} (scores: ' + ' '.join(f'{p}:{s:.3e}' for s, p in self.scores) + ')')
                 self.status.set_text('已对焦，可点按画面重新对焦')
         except OSError as error:
             self.positions = []
+            log(f'focus sweep failed: {error}')
             self.status.set_text(f'对焦失败 {error}')
         return True
 
@@ -212,6 +234,7 @@ class Camera(Gtk.Application):
             self.fd = None
         self.shutter.set_sensitive(False)
         self.positions = []
+        self.wait_frames = 0
         self.capture = None
 
     def close(self, window):

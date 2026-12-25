@@ -5,12 +5,15 @@
 # rear-flash torch on the OnePlus Pad 2 Pro (erhai) running Debian.
 #
 #   sudo erhai-camera-diag [--target rear|front|flashlight|all] [options]
+#   sudo erhai-camera-diag --quick --target all --launch snapshot   # short complete bundle
 #
 # Captures a timed window while the user reproduces the behaviour (opens GNOME
 # Snapshot / Rear Focus Camera / toggles the Quick Settings torch), together
 # with the static camera, PipeWire, xdg-desktop-portal, GNOME Shell, logind and
-# LED state needed to tell which layer is failing.  Writes a bundle to
-# /home/erhai/erhai-camera-diag-<timestamp>/ and a .tar.gz next to it.
+# LED state needed to tell which layer is failing.  Writes a bundle to the
+# desktop user's home ($HOME/erhai-camera-diag-<timestamp>/ by default, or
+# /home/erhai for the erhai user) and a .tar.gz next to it.  1.1.2 fixes the
+# default output for non-erhai users, adds --quick and --test-focus.
 #
 # Read-only: it does not write sysfs, change services, edit configuration or
 # modify the rootfs.  It only reads devices/sysfs/D-Bus/journals and, when
@@ -21,7 +24,7 @@
 set -u
 
 PROG=erhai-camera-diag
-VERSION=1.0
+VERSION=1.1.2
 SAFE_PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 PATH="$SAFE_PATH"
 
@@ -32,6 +35,8 @@ USER_ARG=
 LAUNCH=none
 NO_WAIT=0
 LEAD=3
+QUICK=0
+TEST_FOCUS=0
 ALLOW_NONROOT=0
 EXTRA_LOGS=
 TARBALL=
@@ -63,8 +68,15 @@ writing its output bundle and starting the optional test app.
                         What to capture (default: all = rear, front, flashlight
                         phases in one bundle).
   --duration SECONDS    Timed window per phase (default: 60).
-  --output DIR          Bundle directory (default: $HOME/erhai-camera-diag-<ts>,
-                        i.e. /home/erhai/erhai-camera-diag-<ts>).
+  --quick               Short complete capture: 15 s per phase, 1 s lead; use
+                        with --launch snapshot (or none + manual) for a fast
+                        bundle when a full 3x60 s run is too long.
+  --test-focus          In the rear phase, exercise the CN3927 VCM through the
+                        cn3927 focus V4L2 subdev (get/set 0..1023, restore) and
+                        log the controls; run with --launch focus so the lens
+                        is powered while testing.
+  --output DIR          Bundle directory (default: the session user's home,
+                        $HOME/erhai-camera-diag-<ts>; /home/erhai for erhai).
   --user USER           Desktop user whose session is captured (default:
                         auto-detect, preferring erhai / the gnome-shell user).
   --launch MODE         Start a test app at each relevant window:
@@ -134,6 +146,8 @@ while [ $# -gt 0 ]; do
 	--extra-log=*) EXTRA_LOGS="${EXTRA_LOGS}${EXTRA_LOGS:+
 }${1#*=}"; shift ;;
 	--no-wait) NO_WAIT=1; shift ;;
+	--quick) QUICK=1; shift ;;
+	--test-focus) TEST_FOCUS=1; shift ;;
 	--lead) [ $# -ge 2 ] || die "--lead needs an argument"; LEAD=$2; shift 2 ;;
 	--lead=*) LEAD=${1#*=}; shift ;;
 	--allow-nonroot) ALLOW_NONROOT=1; shift ;;
@@ -156,6 +170,15 @@ case "$LAUNCH:$TARGET" in
 focus:front|focus:flashlight|front:rear|front:flashlight|snapshot:flashlight)
 	die "--launch $LAUNCH does not apply to --target $TARGET" ;;
 esac
+if [ "$TEST_FOCUS" = 1 ]; then
+	case "$TARGET" in rear|all) ;; *) die "--test-focus only applies to --target rear or all" ;; esac
+fi
+# --quick applies after explicit --duration/--lead parsing would be ambiguous;
+# keep the defaults unless the caller passed their own values.
+if [ "$QUICK" = 1 ]; then
+	[ "$DURATION" = 60 ] && DURATION=15
+	[ "$LEAD" = 3 ] && LEAD=1
+fi
 
 AS_ROOT=0
 [ "$(id -u)" = 0 ] && AS_ROOT=1
@@ -534,6 +557,22 @@ echo "--- /sys/class/leds ---"
 ls -l /sys/class/leds 2>&1 || true
 '
 	cap_root "$C/v4l2-devices.txt" 15 v4l2-ctl --list-devices
+	# Sensor and lens (CN3927 VCM) V4L2 subdev controls; the focus value and
+	# sc820cs/sc1300cs exposure/gain controls are needed for the flicker and
+	# autofocus reports.
+	cap_root_sh "$C/subdev-controls.txt" 25 '
+for d in /sys/class/video4linux/v4l-subdev*; do
+  [ -e "$d" ] || continue
+  name=$(cat "$d/name" 2>/dev/null || true)
+  case "$name" in
+    *sc1300*|*sc820*|*cn3927*|*focus*)
+      printf "\n===== /dev/%s (%s) =====\n" "${d##*/}" "$name"
+      v4l2-ctl -d "/dev/${d##*/}" --list-ctrls 2>&1 || true
+      v4l2-ctl -d "/dev/${d##*/}" --all 2>&1 | head -80 || true
+      ;;
+  esac
+done
+'
 	cap_root_sh "$C/media-topology.txt" 15 '
 media-ctl --version 2>&1 || true
 for d in /dev/media*; do
@@ -1279,6 +1318,45 @@ PYEOF3
 }
 
 # ---------------------------------------------------------------- phases -----
+run_focus_test() {
+	ft_dir="$OUT/window/rear"
+	mkdir -p "$ft_dir"
+	ft_out="$ft_dir/focus-test.txt"
+	{
+		echo "=== CN3927 VCM focus test (read/write focus_absolute, restore) ==="
+		echo "date: $(now_iso)"
+		node=
+		for d in /sys/class/video4linux/v4l-subdev*; do
+			[ -e "$d" ] || continue
+			[ "$(cat "$d/name" 2>/dev/null || true)" = "cn3927 focus" ] || continue
+			node=${d##*/}
+			break
+		done
+		if [ -z "$node" ]; then
+			echo "cn3927 focus subdev not found under /sys/class/video4linux"
+		else
+			echo "subdev: /dev/$node"
+			v4l2-ctl -d "/dev/$node" --list-ctrls 2>&1 || true
+			orig=$(v4l2-ctl -d "/dev/$node" --get-ctrl=focus_absolute 2>&1 || true)
+			echo "original: $orig"
+			orig_val=$(printf '%s\n' "$orig" | sed -n 's/.*focus_absolute[^0-9]*\([0-9][0-9]*\).*/\1/p' | head -1)
+			for p in 0 256 512 768 1023; do
+				echo "--- set focus_absolute=$p"
+				v4l2-ctl -d "/dev/$node" --set-ctrl="focus_absolute=$p" 2>&1 || true
+				sleep 0.2
+				v4l2-ctl -d "/dev/$node" --get-ctrl=focus_absolute 2>&1 || true
+			done
+			if [ -n "$orig_val" ]; then
+				echo "--- restore focus_absolute=$orig_val"
+				v4l2-ctl -d "/dev/$node" --set-ctrl="focus_absolute=$orig_val" 2>&1 || true
+				v4l2-ctl -d "/dev/$node" --get-ctrl=focus_absolute 2>&1 || true
+			fi
+		fi
+	} > "$ft_out" 2>&1
+	append_fact "focus_test_ran" yes
+	say "  focus test -> $ft_out"
+}
+
 run_phase() {
 	rp_ph=$1
 	CURRENT_PHASE=$rp_ph
@@ -1308,6 +1386,10 @@ run_phase() {
 	focus) launch_focus "$rp_dir" ;;
 	front) launch_front_cam "$rp_dir" ;;
 	esac
+	if [ "$TEST_FOCUS" = 1 ] && [ "$rp_ph" = rear ]; then
+		[ "$rp_lmode" = focus ] && sleep 3
+		run_focus_test
+	fi
 	say ""
 	say ">>> CAPTURE WINDOW START ($rp_ph): $rp_start  -> perform the steps now <<<"
 	rp_i=0

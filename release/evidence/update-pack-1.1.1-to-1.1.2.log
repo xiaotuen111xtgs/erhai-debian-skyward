@@ -1,0 +1,18 @@
+=== 1.1.2 update pack: checksums + dry-run + offline overlay install ===
+./payload/root/usr/share/erhai-dualboot/compat/matrix.json: OK
+./usr/share/gnome-shell/extensions/kimpanel@kde.org/COPYING
+./usr/share/gnome-shell/extensions/kimpanel@kde.org/lib.js
+[erhai-update] offline root: skipping systemd/post hooks
+[erhai-update] done. Reboot recommended. Check: erhai-update-pack-info; sudo erhai-hw-diag
+[erhai-update] installing scripts/tools/docs into /tmp/pack112v/root
+[erhai-update] installing forky overlay delta into /tmp/pack112v/root
+[erhai-update] offline root: skipping systemd/post hooks
+[erhai-update] done. Reboot recommended. Check: erhai-update-pack-info; sudo erhai-hw-diag
+--- installed key files ---
+LIBVA_DRIVER_NAME=qcom
+#   mpv --no-config --hwdec=vaapi --vo=gpu FILE
+hwdec=auto-safe
+4
+3
+1
+erhai-camera-diag 1.1.2

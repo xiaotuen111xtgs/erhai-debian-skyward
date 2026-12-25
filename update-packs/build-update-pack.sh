@@ -5,13 +5,15 @@
 #
 #   ./build-update-pack.sh 1.0.0 1.1.0
 #   ./build-update-pack.sh 1.1.0 1.1.1
+#   ./build-update-pack.sh 1.1.1 1.1.2
 set -euo pipefail
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 FROM=${1:-}; TO=${2:-}
-[ -n "$FROM" ] && [ -n "$TO" ] || { echo "usage: $0 FROM TO (1.0.0 1.1.0 | 1.1.0 1.1.1)" >&2; exit 2; }
+[ -n "$FROM" ] && [ -n "$TO" ] || { echo "usage: $0 FROM TO (1.0.0 1.1.0 | 1.1.0 1.1.1 | 1.1.1 1.1.2)" >&2; exit 2; }
 case "$FROM-$TO" in
 	1.0.0-1.1.0) DEFAULT=scripts; DIST=1 ;;
 	1.1.0-1.1.1) DEFAULT=overlay; DIST=0 ;;
+	1.1.1-1.1.2) DEFAULT=overlay; DIST=0 ;;
 	*) echo "unsupported pack: $FROM -> $TO" >&2; exit 2 ;;
 esac
 NAME="erhai-update-pack-${FROM}-to-${TO}"

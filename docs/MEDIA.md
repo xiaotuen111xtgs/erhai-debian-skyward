@@ -1,7 +1,8 @@
 # Media hardware acceleration (Adreno 830 / Iris) — 1.1.1
 
 Target: AV1 decode; HEVC decode+encode; H.264 decode+encode; VP8 decode+encode;
-VP9 decode+encode. Hardware/firmware facts are from the pinned erhai kernel
+VP9 decode+encode. **1.1.2 update: on-device results, `erhai-media-diag` fixes and
+mpv setup are in “1.1.2 — field results and mpv” below.** Hardware/firmware facts are from the pinned erhai kernel
 (`e87020348141086978e542fcd9661fbf4359e82a`, release
 `7.4.0-rc2-erhai-dev-ge87020348141-af979cf31`), its Iris source and forky
 packages. No device was attached for the 1.1.1 build; hardware qualification
@@ -102,3 +103,71 @@ stock module (H.264/HEVC/VP9 hardware unaffected).
 `release/evidence/forky-*`. Hardware acceptance is pending on the tablet; the
 patched module is not device-tested. The forky qcom-va-driver itself was not
 tested on erhai hardware in this build either.
+
+
+## 1.1.2 — field results and mpv
+
+The 1.1.1 field log (`skyward and hw accle log.txt`, 2026-12-25) shows the
+hardware path **works** on the tablet:
+
+- `qcom-va-driver-tests` under `LIBVA_DRIVER_NAME=qcom`: **24 passed, 1 failed**
+  — `decoder/main10`, `decoder/av1`, all encoder/FFmpeg/GPU-export/VPP tests
+  passed. The only failure was `decoder/error-recovery` on a **deliberately
+  truncated HEVC stream** (`sync timeout token=46`, `surface sync timeout`); it
+  prints “kernel patch may be missing”. The 7.4-rc2-erhai kernel already has
+  decode-order, 64 capture buffers, deblocking and error-timestamp support; the
+  NOSHOW/POC/AV1-tier patches are in 1.1.1. This failure does not affect normal
+  playback and is not the mpv cause.
+- AV1 hardware qualification: **26/26 cases passed** (FFmpeg + GStreamer,
+  720p/1080p/4K 8/10-bit, lookahead/hidden-reference, tiles, lossless, still,
+  super-resolution, motion). **AV1 hardware decode is now device-qualified on
+  this unit**; AV1 encode and VP8/VP9-encode remain software-only as stated
+  above.
+- Rear camera/FocusCamera and browser playback work; the user reported hardware
+  acceleration is fine in the browser but not in mpv.
+
+**Why `erhai-media-diag` looked broken (fixed in 1.1.2):** the 1.1.1 probe did
+`v4l2-ctl` matching on `*Decoder*`/`*Encoder*`, but Iris names the cards
+`qcom-iris-decoder`/`qcom-iris-encoder` (lowercase), so it printed
+`V4L2: decoder=none`; it ran `vainfo` without `LIBVA_DRIVER_NAME=qcom` (the
+`msm` fallback is not reliable for every libva consumer), so it printed
+`VA profiles: none`; and it inspected GStreamer without `GST_VA_ALL_DRIVERS=1`,
+so `vaav1dec` was missing. `--av1-qualify` itself set the environment and passed
+26/26. 1.1.2 fixes all three and prints the effective `LIBVA_DRIVER_NAME`,
+`GST_VA_ALL_DRIVERS`, mpv binary/config/hwdec line and V4L2 formats.
+
+**mpv is not broken and this is not a driver bug.** mpv disables hardware
+decoding by default; if `hwdec` is unset it uses software even when VA-API is
+healthy (the browser enables VA-API in its own prefs). The qcom-va-driver
+upstream README lists mpv among its tested players. 1.1.2 ships:
+
+- `LIBVA_DRIVER_NAME=qcom` + `GST_VA_ALL_DRIVERS=1` in `/etc/environment`,
+  `/etc/profile.d/erhai-video.sh` and `/usr/lib/environment.d/60-erhai-video.conf`;
+- `/etc/mpv/mpv.conf` with `hwdec=auto-safe` (VA-API when available, software
+  fallback otherwise).
+
+Test on the tablet:
+
+```sh
+# 1. environment + real driver state (should now show V4L2 nodes/formats,
+#    VA profiles including AV1, vaav1dec, and an mpv hwdec line)
+erhai-media-diag
+
+# 2. mpv with the system config, or explicitly bypass user config
+mpv --hwdec=auto-safe FILE
+mpv --no-config --hwdec=vaapi --vo=gpu --msg-level=vd=v,vaapi=v FILE
+mpv --no-config --hwdec=vaapi-copy FILE     # diagnostic: CPU copy path
+
+# 3. what mpv actually chose
+mpv --no-config --hwdec=vaapi --vo=gpu --msg-level=vd=v,vo=v,vaapi=v FILE 2>&1 | grep -iE 'vaapi|hwdec|Using hardware|VO:|error|failed'
+```
+
+If `mpv --no-config --hwdec=vaapi --vo=gpu` works but normal `mpv` does not,
+check `~/.config/mpv/mpv.conf` / `~/.config/mpv/input.conf` for `hwdec=no` or a
+`vo=`/`gpu-api=` override and remove/override it. If `--hwdec=vaapi` fails while
+the browser works, save the `--msg-level` output (and `erhai-media-diag`): that
+distinguishes a mpv rendering/VO issue (e.g. `vo=gpu-next`/Vulkan path) from a
+VA-API issue. `--vo=gpu` (OpenGL/EGL, what qcom-va-driver's GPU copy uses) is
+the safer first test; `hwdec=auto-safe` falls back to software if VA init fails.
+`sudo apt install mpv` is not part of the image; the shipped `/etc/mpv/mpv.conf`
+takes effect as soon as mpv is installed.
