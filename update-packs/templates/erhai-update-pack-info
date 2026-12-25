@@ -1,0 +1,12 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Report the installed erhai update pack and OS.
+. /etc/os-release 2>/dev/null || true
+printf 'OS: %s %s (%s)\n' "${ID:-unknown}" "${VERSION_ID:-?}" "${VERSION_CODENAME:-?}"
+if [ -f /usr/share/doc/erhai-update-pack/pack-info.env ]; then
+	. /usr/share/doc/erhai-update-pack/pack-info.env
+	printf 'update pack: %s -> %s (target %s; default %s; installed %s)\n' \
+		"$PACK_FROM" "$PACK_TO" "$PACK_TARGET" "$PACK_DEFAULT" "${PACK_INSTALLED:-unknown}"
+else
+	echo 'update pack: not installed'
+fi

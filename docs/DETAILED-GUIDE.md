@@ -1,3 +1,5 @@
+> **Historical 1.0.0 guide (Debian 13 / GNOME 48 / Mesa 26.1.6).** For 1.1.x forky see [STATUS.md](STATUS.md), [BUILDING.md](BUILDING.md), [FLASHING.md](FLASHING.md), [MEDIA.md](MEDIA.md), [CAMERA.md](CAMERA.md), [SKYWARD-IMAGES.md](SKYWARD-IMAGES.md), [UPDATE-PACKS.md](UPDATE-PACKS.md).
+
 # Debian 13 + Skyward dual boot for OnePlus Pad 2 Pro (`erhai`)
 
 This project builds a **Debian 13 (trixie) arm64 rootfs** for the OnePlus Pad 2

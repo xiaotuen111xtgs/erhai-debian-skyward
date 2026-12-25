@@ -10,8 +10,6 @@ import {KimIndicator} from './indicator.js';
 import {KimMenu} from './menu.js';
 import * as Lib from './lib.js';
 
-var kimpanel = null;
-
 const KimpanelIface = '<node> \
 <interface name="org.kde.impanel"> \
 <signal name="MovePreeditCaret"> \
@@ -343,25 +341,39 @@ class Kimpanel extends GObject.Object {
         this.inputpanel.setVertical(this.isLookupTableVertical());
         this.updateInputPanel();
     }
-    LockXkbGroup(idx) { global.backend.lock_layout_group(idx); }
+    LockXkbGroup(idx) {
+        // meta_backend_lock_layout_group() existed in mutter 48, but was
+        // removed before mutter 50 (it is absent from mutter 50.1/51.0 and
+        // Meta-51.typelib). Fcitx 5's GNOME helper calls this method, so it
+        // must not throw on GNOME 50+; there is no public equivalent for
+        // locking an XKB group on Wayland.
+        if (typeof global.backend?.lock_layout_group === 'function') {
+            global.backend.lock_layout_group(idx);
+            return;
+        }
+        console.warn(`kimpanel: LockXkbGroup(${idx}) is unavailable on this GNOME Shell`);
+    }
 }
 
 export default class KimpanelExtension extends Extension {
     constructor(...args) {
         super(...args);
-        this._settings = this.getSettings();
+        this.kimpanel = null;
     }
 
     enable() {
-        if (!kimpanel) {
-            kimpanel = new Kimpanel(this._settings);
+        if (!this.kimpanel) {
+            // getSettings() belongs in enable() with the old module-global
+            // state replaced by an instance field (matches forky's GNOME 51
+            // kimpanel package and avoids stale settings across reloads).
+            this.kimpanel = new Kimpanel(this.getSettings());
         }
     }
 
     disable() {
-        if (kimpanel) {
-            kimpanel.destroy();
-            kimpanel = null;
+        if (this.kimpanel) {
+            this.kimpanel.destroy();
+            this.kimpanel = null;
         }
     }
 }

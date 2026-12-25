@@ -1,5 +1,5 @@
 erhai-sensors-import-registry: skipping non-text socinfo platform_version
 imported 3 registry files and sns_reg_version and 2 socinfo attributes into /var/lib/erhai/sensors; they are read at the next boot
 imported 2 registry files and sns_reg_version into /var/lib/erhai/sensors; they are read at the next boot
-erhai-sensors-import-registry: /tmp/erhai-sensor-test.RPZLZx/sensors3/registry/registry/sns_reg_escape is a symlink leaving the source tree
+erhai-sensors-import-registry: /tmp/erhai-sensor-test.2IkStd/sensors3/registry/registry/sns_reg_escape is a symlink leaving the source tree
 test-sensor-import: 15 passed, 0 failed

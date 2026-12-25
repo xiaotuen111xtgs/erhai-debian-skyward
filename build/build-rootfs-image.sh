@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
-# Apply the device overlay + switch scripts + Android backup to the Debian 13
-# base, add small first-boot helpers, and build the ext4 rootfs image.
+# Apply the device overlay + switch scripts + Android backup to the Debian
+# forky base, add small first-boot helpers, and build the ext4 rootfs image.
+# The same script works for Debian 14 stable once SUITE=stable is used; no
+# package-version-specific patch is applied here (the old Debian 13 Mesa 26.1.6
+# A830 fix moved to OBSOLETE/).
 # Run as root (qemu binfmt is available on this host).
 set -euo pipefail
 cd -- "$(dirname -- "$0")"
 BUILD=$PWD
-ROOTFS=${ROOTFS:-$BUILD/debian-rootfs}
+ROOTFS=${ROOTFS:-$BUILD/forky-rootfs}
 OVERLAY=$BUILD/overlay
 SCRIPTS=$BUILD/scripts
-IMG=${IMG:-$BUILD/rootfs.img}
+IMG=${IMG:-$BUILD/rootfs-forky.img}
 IMG_SIZE=${IMG_SIZE:-8000000000}
 ROOT_UUID=${ROOT_UUID:-8f43c5a2-7c1e-4d2b-9a35-1e4b7c9d2f10}
 ASSETS=$BUILD/assets
@@ -30,16 +33,19 @@ install -m 0755 "$SCRIPTS/skyward-request-debian" "$ROOTFS/usr/sbin/skyward-requ
 install -m 0755 "$SCRIPTS/skyward-backup-android" "$ROOTFS/usr/sbin/skyward-backup-android"
 install -m 0755 "$SCRIPTS/skyward-store-extract" "$ROOTFS/usr/sbin/skyward-store-extract"
 install -m 0755 "$SCRIPTS/erhai-gpu-diag" "$ROOTFS/usr/sbin/erhai-gpu-diag"
-install -m 0755 "$SCRIPTS/erhai-mesa-a830-fix" "$ROOTFS/usr/sbin/erhai-mesa-a830-fix"
 install -m 0755 "$SCRIPTS/erhai-bt-diag" "$ROOTFS/usr/sbin/erhai-bt-diag"
 install -m 0755 "$SCRIPTS/erhai-hw-diag" "$ROOTFS/usr/sbin/erhai-hw-diag"
 install -m 0755 "$SCRIPTS/erhai-compat-report" "$ROOTFS/usr/sbin/erhai-compat-report"
+for extra in erhai-camera-diag erhai-flashlight-diag erhai-media-diag erhai-torch-state; do
+	[ -f "$SCRIPTS/$extra" ] && install -m 0755 "$SCRIPTS/$extra" "$ROOTFS/usr/sbin/$extra"
+done
 install -d -m 0755 "$ROOTFS/usr/share/erhai-dualboot/compat"
 install -m 0644 "$BUILD/compat/matrix.json" "$ROOTFS/usr/share/erhai-dualboot/compat/matrix.json"
 
-echo "== applying Mesa A830 chip-ID patch to the rootfs =="
-"$SCRIPTS/erhai-mesa-a830-fix" --root "$ROOTFS"
+echo "== installing shared switch helpers =="
 install -m 0644 "$SCRIPTS/skyward-switch-common.sh" "$ROOTFS/usr/sbin/skyward-switch-common.sh"
+# forky Mesa 26.3+ supports the Adreno 830 speedbin ID natively; the Debian 13
+# Mesa 26.1.6 binary patch now lives in OBSOLETE/debian13-backports/.
 
 echo "== installing Android restore set =="
 install -d -m 0755 "$ROOTFS/usr/share/erhai-dualboot/android"

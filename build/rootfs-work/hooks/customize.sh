@@ -157,9 +157,12 @@ install -d -m 0755 "$root/etc/gdm3"
 cat > "$root/etc/gdm3/daemon.conf" <<'EOF'
 # GDM configuration for erhai-debian.
 # GNOME on Wayland is the default session; login is interactive (no autologin).
+# GDM 51 renamed WaylandEnable to XorgEnable; older GDM ignores the unknown key,
+# so both are written to stay version-agnostic across Debian 13/14/15.
 # See /usr/share/gdm/gdm.schemas for available settings.
 [daemon]
 WaylandEnable=true
+XorgEnable=false
 
 [security]
 
@@ -220,7 +223,10 @@ fi
 # ---------------------------------------------------------------------------
 # directories that the overlay fills / expects
 # ---------------------------------------------------------------------------
-install -d -m 0755 "$root/usr/lib/modules" "$root/usr/lib/firmware" "$root/dev" "$root/proc" "$root/sys" "$root/run" "$root/tmp"
+# /proc and /sys may be read-only bind mounts during mmdebstrap; do not chmod
+# them (or install -d over them). They are empty directories in the image.
+install -d -m 0755 "$root/usr/lib/modules" "$root/usr/lib/firmware" "$root/dev" "$root/run" "$root/tmp"
+for d in proc sys; do mkdir -p "$root/$d"; done
 chmod 1777 "$root/tmp"
 
 # ---------------------------------------------------------------------------

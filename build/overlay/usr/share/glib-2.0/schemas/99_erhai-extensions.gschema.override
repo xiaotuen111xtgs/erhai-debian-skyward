@@ -1,4 +1,7 @@
-# Enable the erhai GNOME Shell extensions that are compatible with GNOME 48.
+# Enable the erhai GNOME Shell extensions that are compatible with GNOME
+# 48-52 (Debian 13 trixie ships 48, Debian 14 forky ships 51). The extension
+# metadata lists the supported majors; GNOME Shell matches the installed
+# major by prefix against metadata "shell-version".
 #
 # Ubuntu enables its extensions through the Ubuntu GNOME Shell session mode
 # (/usr/share/ubuntu/gnome-shell/modes/ubuntu.json), which Debian 13 does not
@@ -6,15 +9,17 @@
 # org.gnome.shell.enabled-extensions; a user's own value (gnome-extensions
 # enable/disable, Tweaks) still overrides it.
 #
-# - erhai-torch@erhai.local: torch slider for the rear flash (patched for
-#   GNOME 48: the GNOME-50-only menuButtonAccessibleName construct parameter
-#   was removed).
-# - charge-indicator@tablet-linux: live charging power panel (metadata
-#   patched from shell-version ["50"] to ["48","49","50"]; its JS uses only
-#   PanelMenu/PopupMenu APIs present in GNOME 48).
+# - erhai-torch@erhai.local: torch slider for the rear flash. Its JS is
+#   unchanged for 48-52; menuButtonAccessibleName is optional in 50+ and was
+#   omitted so the same file loads on 48 (QuickSlider defaults it to
+#   "Open menu" on 50/51).
+# - charge-indicator@tablet-linux: live charging power panel. JS is unchanged
+#   for 48-52; metadata lists ["48","49","50","51","52"].
 # - kimpanel@kde.org is installed but NOT enabled by default: it only does
-#   something with Fcitx 5, which is not part of the Debian base image.
+#   something with Fcitx 5, which is not part of the Debian base image. The
+#   patched copy fixes the GNOME 51 StBoxLayout:vertical removal and guards
+#   Meta.Backend.lock_layout_group; metadata lists ["48","49","50","51","52"].
 # - osk-tablet@tablet-linux is NOT installed: it patches GNOME Shell 50.1
-#   keyboard internals and does not work on GNOME 48.
+#   keyboard internals and does not work on GNOME 48 or 51.
 [org.gnome.shell]
 enabled-extensions = [ 'erhai-torch@erhai.local', 'charge-indicator@tablet-linux' ]

@@ -21,7 +21,7 @@
 #   -h|--help         this text
 #
 # Post-merge steps performed (same as build/rootfs-work/apply-overlay.sh):
-#   * camera IPA variant selection for the installed libcamera
+#   * camera IPA presence check and adjustment (Adjust YAMLs, libcamera >= 0.7)
 #   * /var/lib/erhai and /var/lib/tablet-charge state directories
 #   * systemd-sysusers --root  (fastrpc user for the sensor file server)
 #   * systemd-tmpfiles --root  (the sensor registry directory)
@@ -82,11 +82,10 @@ if [ "$(id -u)" -ne 0 ]; then
 	warn "not running as root: copied files will be owned by $(id -un); run with sudo for root:root"
 fi
 
-# ------------------------------------------------------- camera IPA variant --
-# The erhai YAMLs use the `Adjust` algorithm, which libcamera 0.7.1 and 0.8.0
-# support (Debian trixie-backports, both in the base rootfs). trixie's 0.4.0
-# only knows `Lut` and fails IPA init on `Adjust`, so when 0.4 is the only
-# libcamera installed install the Lut variant instead.
+# ------------------------------------------------------- camera IPA check ----
+# The erhai YAMLs use the `Adjust` algorithm, supported by libcamera 0.7+ and
+# all newer releases (forky ships 0.8.x). Debian 13's old 0.4/Lut fallback is
+# OBSOLETE; no package version is hard-coded here.
 libcamera_versions() {
 	local f v out=""
 	for f in "$ROOT"/usr/lib/*/libcamera.so.0.*; do
@@ -97,30 +96,14 @@ libcamera_versions() {
 	echo "${out# }"
 }
 install_camera_ipa() {
-	local vers variant=""
+	local vers
 	vers=$(libcamera_versions)
 	say "libcamera sonames in rootfs: ${vers:-none}"
 	if [ -z "$vers" ]; then
-		warn "no libcamera installed: camera IPA tuning left in both softisp/ and simple/; install libcamera-ipa 0.8 (or 0.7)"
+		warn "no libcamera installed: camera IPA tuning left in ipa/softisp and ipa/simple; install the forky libcamera-ipa"
 		return 0
 	fi
-	case " $vers " in
-	*" 0.7 "*|*" 0.8 "*) variant=adjust ;;
-	*) variant=lut ;;
-	esac
-	if [ "$variant" = lut ]; then
-		local src="$REPO/driver-work/libcamera-0.4/usr/share/libcamera/ipa/simple"
-		if [ -d "$src" ]; then
-			say "libcamera 0.4 only: installing Lut-compatible IPA YAMLs"
-			run install -d -m 0755 "$ROOT/usr/share/libcamera/ipa/simple"
-			run install -m 0644 "$src/sc1300cs.yaml" "$src/sc820cs.yaml" \
-				"$ROOT/usr/share/libcamera/ipa/simple/"
-		else
-			warn "libcamera 0.4 only, but $src is missing; the Adjust YAMLs will fail IPA init"
-		fi
-	else
-		say "libcamera 0.7/0.8 present: keeping Adjust IPA YAMLs in ipa/softisp (0.8) and ipa/simple (0.7)"
-	fi
+	say "libcamera present (${vers}); keeping the Adjust IPA YAMLs in ipa/softisp and ipa/simple"
 }
 
 # ------------------------------------------------------------- apply phase --
@@ -226,8 +209,6 @@ checks = {
     'usr/lib/firmware/ath12k/WCN7860/hw2.0/amss.bin': 'Wi-Fi firmware',
     'usr/lib/erhai/sensors/bin/hexagonrpcd': 'sensor file server',
     'usr/lib/erhai/sensors/bin/ssccli': 'sensor CLI',
-    'usr/lib/erhai/sensors/libexec/iio-sensor-proxy': 'private iio-sensor-proxy',
-    'usr/lib/aarch64-linux-gnu/dri/v4l2_drv_video.so': 'Iris VA driver',
     'usr/share/erhai-sensors/hexagonrpcd/sensors/config/json.lst': 'sensor configs',
     'usr/share/alsa/ucm2/conf.d/sm8750/OnePlus-Pad-2-Pro.conf': 'ALSA UCM',
     'usr/share/wireplumber/wireplumber.conf.d/51-erhai-speaker.conf': 'speaker gain clamp',
@@ -509,7 +490,7 @@ cat <<EOF
       erhai-sensors-import-registry <copy of /mnt/vendor/persist/sensors> [--socinfo <copy of /sys/devices/soc0>]
       then reboot.
   * Bluetooth/Wi-Fi identities are derived on first boot into /var/lib/erhai/.
-  * GNOME 48: erhai-torch and charge-indicator are enabled system-wide by
+  * GNOME Shell extensions: erhai-torch and charge-indicator are enabled system-wide by
     99_erhai-extensions.gschema.override; kimpanel is installed but needs Fcitx 5.
   * Run "erhai-audio-speaker status" / "erhai-bt-address --show" / "erhai-wifi-address --show"
     on the device to inspect the stack.

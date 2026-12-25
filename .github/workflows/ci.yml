@@ -35,10 +35,12 @@ jobs:
       - name: Python syntax
         run: |
           python3 -m py_compile build/scripts/erhai-hw-diag \
-            build/scripts/erhai-compat-report build/scripts/erhai-mesa-a830-fix \
+            build/scripts/erhai-compat-report build/scripts/erhai-torch-state \
             build/scripts/skyward-store-extract \
             build/overlay/usr/sbin/erhai-sensors-import-registry \
-            build/overlay/usr/sbin/erhai-bt-address
+            build/overlay/usr/sbin/erhai-bt-address \
+            build/verify/verify_rootfs.py build/verify/verify_package.py \
+            build/verify/verify_gnome_extensions.py
           find build -name '__pycache__' -type d -exec rm -rf {} + || true
 
       - name: Release tool help

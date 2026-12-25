@@ -42,6 +42,7 @@ rsync
 zip
 unzip
 xz-utils
+lz4
 bzip2
 e2fsprogs
 f2fs-tools
@@ -145,6 +146,7 @@ libcamera-tools
 gnome-core
 upower
 gnome-tweaks
+gnome-terminal
 gnome-remote-desktop
 yelp
 cracklib-runtime
@@ -174,3 +176,9 @@ gnome-snapshot
 showtime
 totem
 libssc2
+qcom-va-driver
+qcom-va-driver-tests
+ffmpeg
+gstreamer1.0-dav1d
+gnome-shell
+ptyxis

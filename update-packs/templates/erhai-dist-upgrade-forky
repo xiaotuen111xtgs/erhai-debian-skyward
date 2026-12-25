@@ -1,0 +1,106 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-only
+# Opt-in in-place Debian 13 (trixie) -> Debian forky (testing) upgrade for
+# erhai 1.0.0 installs. Backs up apt state, removes trixie pins/backports,
+# switches to standard forky suites, runs full-upgrade, installs the forky
+# overlay delta and the new scripts, then asks for a reboot.
+#
+# This is a convenience migration, not a full backup. A fresh 1.1.x Skyward
+# install is the cleaner path; see the update-pack README. No kernel/initramfs
+# is changed (the Ubuntu erhai kernel and Skyward init_boot stay as they are).
+set -euo pipefail
+
+DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+. "$DIR/pack-info.env"
+ROOT=/
+YES=0
+DRY=0
+CONVERT_ONLY=0
+while [ $# -gt 0 ]; do
+	case "$1" in
+		--yes|-y) YES=1 ;;
+		--dry-run) DRY=1 ;;
+		--convert-only) CONVERT_ONLY=1 ;;
+		--root) ROOT=$2; shift ;;
+		-h|--help) echo "usage: sudo $0 [--yes] [--dry-run] [--convert-only] [--root DIR]"; exit 0 ;;
+		*) echo "unknown option: $1" >&2; exit 2 ;;
+	esac
+	shift
+done
+ROOT=${ROOT%/}; [ -n "$ROOT" ] || ROOT=/
+[ "$CONVERT_ONLY" = 1 ] && [ "$ROOT" != / ] || { [ "$ROOT" = / ] || { if [ "$CONVERT_ONLY" != 1 ]; then echo "only --convert-only supports --root" >&2; exit 2; fi; }; }
+log() { printf '[erhai-dist-upgrade] %s\n' "$*"; }
+die() { printf '[erhai-dist-upgrade] ERROR: %s\n' "$*" >&2; exit 1; }
+os_field() { sed -n "s/^$1=//p" "$ROOT/etc/os-release" 2>/dev/null | head -1 | tr -d '"'; }
+CODENAME=$(os_field VERSION_CODENAME)
+[ "$CODENAME" = trixie ] || die "expected Debian 13 (trixie), found '${CODENAME:-unknown}'"
+[ "$DRY" = 1 ] || [ "$CONVERT_ONLY" = 1 ] || [ "$(id -u)" -eq 0 ] || die "must run as root (sudo)"
+[ "$DRY" = 1 ] || [ "$CONVERT_ONLY" = 1 ] || [ "$YES" = 1 ] || die "re-run with --yes to actually upgrade"
+if [ "$CONVERT_ONLY" != 1 ]; then [ "$ROOT" = / ] || die "in-place upgrade only supports /"; fi
+[ "$PACK_DIST_UPGRADE" = 1 ] || die "this pack does not support --dist-upgrade-forky"
+
+free_kb=$(df -Pk "$ROOT" | awk 'NR==2{print $4}')
+log "free space: $((free_kb/1024/1024)) GiB; OS: $(os_field PRETTY_NAME)"
+[ "$free_kb" -ge 6000000 ] || die "need at least ~6 GiB free on / for a forky full-upgrade; grow the Skyward area/rootfs first (erhai-growroot) or install 1.1.x fresh"
+if [ "$DRY" = 1 ]; then
+	log "dry-run: would backup apt state, write forky sources, remove trixie pins/backports, run apt-get full-upgrade, install overlay+scripts"
+	exit 0
+fi
+
+STAMP=$(date +%Y%m%d-%H%M%S)
+BACKUP="$ROOT/var/backups/erhai-update-${PACK_FROM}-to-${PACK_TO}-${STAMP}"
+mkdir -p "$BACKUP/apt" "$BACKUP/dpkg"
+log "backing up apt state to $BACKUP"
+cp -a "$ROOT/etc/apt/sources.list" "$BACKUP/apt/sources.list" 2>/dev/null || true
+cp -a "$ROOT/etc/apt/sources.list.d" "$BACKUP/apt/sources.list.d" 2>/dev/null || true
+cp -a "$ROOT/etc/apt/preferences.d" "$BACKUP/apt/preferences.d" 2>/dev/null || true
+cp -a "$ROOT/etc/apt/apt.conf.d" "$BACKUP/apt/apt.conf.d" 2>/dev/null || true
+cp -a "$ROOT/etc/os-release" "$BACKUP/os-release" 2>/dev/null || true
+dpkg --admindir="$ROOT/var/lib/dpkg" --get-selections > "$BACKUP/dpkg/selections.txt" 2>/dev/null || true
+cat > "$BACKUP/README.txt" <<'BACKUP_README'
+Backup of Debian 13 apt/dpkg state before the erhai 1.0.0 -> 1.1.0 (forky) update.
+This is NOT a full filesystem snapshot. To revert only the apt sources/pins:
+  restore sources.list, preferences.d, apt.conf.d and sources.list.d from this folder
+  apt-get update
+A full rollback to 1.0.0 requires reinstalling the 1.0.0 Skyward zip.
+BACKUP_README
+
+log "removing trixie pins/backports and writing standard forky suites"
+rm -f "$ROOT/etc/apt/preferences.d/10-erhai-rootfs" "$ROOT/etc/apt/apt.conf.d/80-erhai-apt"
+rm -f "$ROOT"/etc/apt/sources.list.d/*.list "$ROOT"/etc/apt/sources.list.d/*.sources 2>/dev/null || true
+cat > "$ROOT/etc/apt/sources.list" <<'FORKY_SOURCES'
+# Debian forky (testing) standard suites; no backports, no version pins.
+deb http://deb.debian.org/debian forky main contrib non-free-firmware
+deb http://deb.debian.org/debian forky-updates main contrib non-free-firmware
+deb http://deb.debian.org/debian-security forky-security main contrib non-free-firmware
+FORKY_SOURCES
+cat > "$ROOT/etc/apt/apt.conf.d/80-erhai-apt" <<'FORKY_APT'
+// erhai: standard forky suites, no version pins (set by the 1.1.0 update pack).
+Acquire::Retries "3";
+Acquire::http::Timeout "120";
+FORKY_APT
+if [ "$CONVERT_ONLY" = 1 ]; then
+	log "convert-only: apt sources/pins converted under $ROOT (backup: $BACKUP); no packages changed"
+	exit 0
+fi
+
+export DEBIAN_FRONTEND=noninteractive
+[ "$ROOT" = / ] || die "package install only supports /"
+log "apt-get update (forky)"
+apt-get update -o Acquire::Retries=3 || die "apt-get update failed"
+log "apt-get full-upgrade (trixie -> forky; may take 20-40 min)"
+apt-get -y \
+	-o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" \
+	-o Acquire::Retries=3 full-upgrade || die "apt full-upgrade failed; see apt output above (backup: $BACKUP)"
+log "removing Debian-13-only packages if still present"
+apt-get -y purge gstreamer1.0-vaapi gnome-session-xsession libcamera0.7 2>/dev/null || true
+apt-get -y install iio-sensor-proxy 2>/dev/null || true
+log "removing Debian 13 compatibility files"
+rm -f /usr/sbin/erhai-mesa-a830-fix /usr/lib/erhai/sensors/libexec/iio-sensor-proxy
+rm -rf /var/lib/erhai/mesa-a830-backup
+log "installing forky overlay + scripts from the update pack"
+"$DIR/install.sh" --overlay --yes
+log "cleanup apt caches"
+apt-get clean || true
+log "upgrade finished. REBOOT now. Then: cat /etc/os-release; erhai-update-pack-info; sudo erhai-hw-diag"
+log "backup of apt state: $BACKUP"

@@ -1,4 +1,16 @@
-# Compatibility: Debian 13 vs the Ubuntu erhai port
+# Compatibility: Debian forky (1.1.x) vs the Ubuntu erhai port
+
+> **1.1.x / forky** uses GNOME 51, Mesa 26.3.2 (A830 native), libcamera 0.8 only,
+> iio-sensor-proxy 3.9 + libssc2 and qcom-va-driver 1.1.0; the Debian 13
+> backport/Mesa 26.1.6 notes below are historical (see OBSOLETE/). The 40-row
+> matrix and scanner are unchanged: CPU/GPU, display, touch, input, Wi-Fi, BT,
+> battery, audio, camera, sensors, USB/DP, etc. First-run 1.0.0 verdicts:
+> FAIL 3 sensors, OK 22, MANUAL 7, EXPECTED-PARTIAL 1, UBUNTU-ONLY 4,
+> EXPECTED-LIMIT 2, OPTIONAL 1. On forky: the camera 0.7/0.8 IPA split is gone;
+> the 3 FAIL items are addressed by the distro iio 3.9 + libssc2 (verify on
+> device; SSC stream-delivery tuning is a no-op with stock libssc2).
+>
+> First-run 1.0.0 verdicts (historical):
 
 Goal: match the Ubuntu 26.04 port's hardware table for **generic** features and
 exclude Ubuntu-only packaging. The matrix mirrors the 40 rows of the upstream

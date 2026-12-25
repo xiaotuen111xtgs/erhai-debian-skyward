@@ -1,3 +1,5 @@
+> **1.1.1:** `skyward-to-android` now auto-detects the Android boot set Skyward saved in its userdata store (resolving userdata via `/dev/disk/by-partlabel`, `/dev/block/by-name`, `/dev/block/bootdevice/by-name` or sysfs `PARTNAME=`), verifies the saved SHA-256 and **fails closed** if Skyward advertises a saved set that cannot be used (`--allow-bundled`/`--no-store`/`--from` are explicit overrides). Bundled fixed images are only the last resort when Skyward has no saved set. See [SKYWARD-IMAGES.md](SKYWARD-IMAGES.md).
+
 # Preserving a custom Android kernel / boot set
 
 Skyward's direct return used to restore only the bundled stock LOS24 boot set,

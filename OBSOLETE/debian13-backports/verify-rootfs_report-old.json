@@ -1,0 +1,346 @@
+{
+  "checks": [
+    {
+      "name": "os-release is Debian 13 trixie",
+      "ok": true,
+      "detail": "['PRETTY_NAME=\"Debian GNU/Linux 13 (trixie)\"', 'VERSION_CODENAME=trixie']"
+    },
+    {
+      "name": "hostname erhai-debian",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "machine-id empty and writable (systemd generates)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "dbus machine-id symlink",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "fstab has no active root entry",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "fstab has /proc /sys /dev/pts /run",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "package inventory present",
+      "ok": true,
+      "detail": "1218 packages"
+    },
+    {
+      "name": "no Debian kernel package",
+      "ok": true,
+      "detail": "[]"
+    },
+    {
+      "name": "no snapd/Ubuntu packages",
+      "ok": true,
+      "detail": "[]"
+    },
+    {
+      "name": "power-profiles-daemon absent; tuned-ppd present",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "upower installed",
+      "ok": true,
+      "detail": "1.90.9-1"
+    },
+    {
+      "name": "package mesa-vulkan-drivers == 26.1.6-1~bpo13+1",
+      "ok": true,
+      "detail": "26.1.6-1~bpo13+1"
+    },
+    {
+      "name": "package libgl1-mesa-dri == 26.1.6-1~bpo13+1",
+      "ok": true,
+      "detail": "26.1.6-1~bpo13+1"
+    },
+    {
+      "name": "package pipewire == 1.6.9-2~bpo13+1",
+      "ok": true,
+      "detail": "1.6.9-2~bpo13+1"
+    },
+    {
+      "name": "package wireplumber == 0.5.12-1~bpo13+1",
+      "ok": true,
+      "detail": "0.5.12-1~bpo13+1"
+    },
+    {
+      "name": "package libcamera0.7 == 0.7.1-1~bpo13+1",
+      "ok": true,
+      "detail": "0.7.1-1~bpo13+1"
+    },
+    {
+      "name": "package libcamera0.8 == 0.8.0-4~bpo13+1",
+      "ok": true,
+      "detail": "0.8.0-4~bpo13+1"
+    },
+    {
+      "name": "package libcamera-ipa == 0.8.0-4~bpo13+1",
+      "ok": true,
+      "detail": "0.8.0-4~bpo13+1"
+    },
+    {
+      "name": "package gnome-shell",
+      "ok": true,
+      "detail": "48.7-0+deb13u2"
+    },
+    {
+      "name": "package gdm3",
+      "ok": true,
+      "detail": "48.0-2"
+    },
+    {
+      "name": "package firefox-esr",
+      "ok": true,
+      "detail": "153.5.1esr-1~deb13u1"
+    },
+    {
+      "name": "package tuned",
+      "ok": true,
+      "detail": "2.25.1-1"
+    },
+    {
+      "name": "package tuned-ppd",
+      "ok": true,
+      "detail": "2.25.1-1"
+    },
+    {
+      "name": "package iio-sensor-proxy",
+      "ok": true,
+      "detail": "3.7-3"
+    },
+    {
+      "name": "package systemd-zram-generator",
+      "ok": true,
+      "detail": "1.2.1-2"
+    },
+    {
+      "name": "user erhai uid/gid 1000",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "/home/erhai owned 1000:1000",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "erhai in required groups",
+      "ok": true,
+      "detail": "['adm', 'dialout', 'sudo', 'audio', 'video', 'plugdev', 'systemd-journal', 'input', 'render', 'netdev', 'bluetooth']"
+    },
+    {
+      "name": "erhai and root passwords set",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "root and erhai password both match \"erhai\"",
+      "ok": true,
+      "detail": "{'root': True, 'erhai': True}"
+    },
+    {
+      "name": "setuid/setgid modes match Debian packages (sudo/su/passwd/pkexec/dbus/pppd/...)",
+      "ok": true,
+      "detail": "[]"
+    },
+    {
+      "name": "GPU clock preload config present",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "rescue text console getty@tty2 enabled",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "sudoers grants %sudo (no NOPASSWD needed)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "cover/sensors/torch/audio/device support overlay present",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "GNOME 48 extension metadata",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "exact kernel module tree with 1560 .ko",
+      "ok": true,
+      "detail": "1560"
+    },
+    {
+      "name": "dm-mod.ko present in rootfs modules",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "modules.dep and modules.alias present",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "module vermagic matches kernel release",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "full firmware tree",
+      "ok": true,
+      "detail": "7167"
+    },
+    {
+      "name": "Debian regulatory.db preserved (not overwritten by Ubuntu)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no Debian kernel in /boot",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "switch scripts installed",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Android backup set installed",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "custom Android folder present",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "skyward-to-android supports custom folder and store fetch",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "GPU diagnostic collector installed",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Mesa A830 chip-ID patch tool installed",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Bluetooth diagnostic collector installed",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "erhai-bt-address has Python 3.13 mgmt bind fallback",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "hardware compatibility collector installed",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "sensor import robust (--force/persist log/symlink-safe/unit ordering)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "hardware compatibility analyzer installed",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Mesa A830 wildcard pre-applied in libgallium + libvulkan_freedreno",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "compatibility matrix installed (40 features)",
+      "ok": true,
+      "detail": "40"
+    },
+    {
+      "name": "first-boot helpers installed",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Switch to Android desktop entry",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "enabled GDM/NetworkManager/Bluetooth/SSH/tuned/tuned-ppd/upower",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "serial gettys enabled",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "rootfs.img size 8,000,000,000",
+      "ok": true,
+      "detail": "8000000000"
+    },
+    {
+      "name": "rootfs.img ext4 with correct label/UUID",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "rootfs.img block count matches 8,000,000,000 bytes",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "e2fsck -fn clean",
+      "ok": true,
+      "detail": "erhai-debian: 101832/488640 files (0.2% non-contiguous), 1143248/1953125 blocks"
+    },
+    {
+      "name": "image contains /usr/lib/os-release",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "image contains /etc/hostname",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "image contains /usr/sbin/skyward-to-android",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "image contains /usr/share/erhai-dualboot/android/SHA256SUMS",
+      "ok": true,
+      "detail": ""
+    }
+  ],
+  "passed": 68,
+  "failed": 0
+}

@@ -1,154 +1,133 @@
-# erhai Debian 13 + Skyward dual boot
+# erhai Debian 14 forky + Skyward dual boot
 
-Debian 13 (trixie) arm64 on the **OnePlus Pad 2 Pro** (`erhai` / OPD2413 / SM8750P),
-packaged as a **Skyward second-system zip** that dual-boots alongside LineageOS 24.
+Debian **forky (testing, Debian 14)** arm64 on the **OnePlus Pad 2 Pro** (`erhai` /
+OPD2413 / SM8750P), packaged as a **Skyward second-system zip** that dual-boots
+alongside LineageOS 24.
 
 The Debian rootfs runs the **unchanged Ubuntu erhai kernel + `vendor_boot`/DTB**
-from the [yzddmr6/onepluspad-2pro-mainline](https://github.com/yzddmr6/onepluspad-2pro-mainline)
-port, with a custom Skyward-compatible `init_boot` ramdisk and a vendor_boot-aware
-Skyward recovery. The port adds GPU/Bluetooth/sensor compatibility work for Debian 13,
-a 40-feature compatibility scanner, and return-to-Android tooling.
+from [yzddmr6/onepluspad-2pro-mainline](https://github.com/yzddmr6/onepluspad-2pro-mainline).
+Since **1.1.0** the rootfs targets **Debian forky testing** using standard Debian
+suites only — **no backports and no package-version pins** — so it can
+`apt full-upgrade` to Debian 14 stable, sid and later releases. Debian 13
+(trixie) backports and version-specific workarounds are in [OBSOLETE/](OBSOLETE/).
 
-> **Status (2026-12-24):** The tester reports the patched hardware (GPU, Bluetooth,
-> display, battery, video, sensor import, etc.) working; **the Pogo keyboard and the
-> touch pen are still unknown/untested**. Record the final per-feature state with a
-> fresh `erhai-hw-diag` run. See [docs/STATUS.md](docs/STATUS.md).
+> **Status (2026-12-25):** The tester reports the patched hardware (GPU,
+> Bluetooth, display, sensors import, etc.) works; **the Pogo keyboard and the
+> touch pen remain unknown/untested**. GNOME Snapshot camera detection was a
+> Debian 13 libcamera 0.7/0.8 split (fixed by forky's 0.8-only stack); camera
+> and flashlight log receivers are in **1.1.1**. See [docs/STATUS.md](docs/STATUS.md).
 
-## Release
+## Releases
 
-**v1.0.0** (published 2026-12-24) — see the
-[v1.0.0 release](https://github.com/xiaotuen111xtgs/erhai-debian-skyward/releases/tag/v1.0.0)
-for the ready-to-flash images and checksums. Because GitHub limits a release asset
-to 2 GiB, the 2.34 GB Skyward zip is split into two parts:
+- **1.1.1** — media acceleration matrix + AV1 kernel module, camera/flashlight
+  log receivers, Skyward automatic Android image detection, 1.1.0 update pack.
+- **1.1.0** — first **Debian forky** build, OBSOLETE Debian 13 backports,
+  version-agnostic builder/scripts, 1.0.0 update pack.
+
+See the [Releases page](https://github.com/xiaotuen111xtgs/erhai-debian-skyward/releases).
+The 2.4 GB Skyward zip is split into `<2 GiB` parts:
 
 ```sh
-# after downloading debian13-skyward-erhai.zip.part-00 and .part-01:
-cat debian13-skyward-erhai.zip.part-0* > debian13-skyward-erhai.zip
-sha256sum debian13-skyward-erhai.zip
-# 95465d672706f04568a7963e88a71c0d01cfd655196a4fcc9710e0f85dacbb7b
+sha256sum -c SHA256SUMS.assets
+cat debian14-forky-skyward-erhai-1.1.0.zip.part-00 debian14-forky-skyward-erhai-1.1.0.zip.part-01 \
+  > debian14-forky-skyward-erhai-1.1.0.zip
+sha256sum debian14-forky-skyward-erhai-1.1.0.zip
+# 1.1.0: c40f94b59a261c52e98397f2afcc7999a047e10cf207a51aefb9150665181401
 ```
 
-Asset list, hashes and split instructions: [release/ASSETS.md](release/ASSETS.md) and
-[release-notes/v1.0.0.md](release-notes/v1.0.0.md). The release includes:
+Asset tables/hashes: [release/ASSETS-1.1.0.md](release/ASSETS-1.1.0.md),
+[release/ASSETS-1.1.1.md](release/ASSETS-1.1.1.md) and the release notes
+([1.1.0](release-notes/v1.1.0.md), [1.1.1](release-notes/v1.1.1.md)).
+The 8 GB rootfs image is inside the zip and not uploaded separately.
 
-- `debian13-skyward-erhai.zip.part-00/01` — Skyward second-system package (rootfs +
-  unchanged Ubuntu `boot`/`vendor_boot` + custom `init_boot`); the 8 GB rootfs image is
-  inside it and is not uploaded separately.
-- `skyward_erhai_los24_vendor.img` — vendor_boot-aware Skyward recovery.
-- `android-backup.tar.zst` — stock LineageOS 24 `boot`/`init_boot`/`vendor_boot`/`dtbo`
-  restore set + `SHA256SUMS` (for fastboot recovery).
-- `init_boot.img` — **raw template only**; never fastboot-flash it (Skyward wraps it
-  with `skyward/map` + a per-install `system.toml` at install/switch; see
-  [docs/RECOVERY.md](docs/RECOVERY.md)).
-- `erhai-dualboot-scripts.tar.gz`, `erhai-tools.tar.gz`, manifest, patch and checksums.
+### Update packs
 
-## Quick start
+| From | Pack | What it does |
+|---|---|---|
+| 1.0.0 (Debian 13) | `erhai-update-pack-1.0.0-to-1.1.0.tar.gz` | updates scripts only by default; opt-in `--dist-upgrade-forky --yes` converts trixie→forky in place (backup, 20–40 min, ≥6 GiB free; fresh 1.1.x install is safer) |
+| 1.1.0 (forky) | `erhai-update-pack-1.1.0-to-1.1.1.tar.gz` | adds 1.1.1 scripts/overlay (media, camera/flashlight logs, Skyward auto-detect) without changing the forky base |
 
-1. **Read [docs/FLASHING.md](docs/FLASHING.md)** and back up your Android boot set.
-2. Flash the Skyward recovery (if not already on the vendor_boot-aware build):
-   ```sh
-   fastboot flash recovery skyward_erhai_los24_vendor.img
-   fastboot reboot recovery
-   ```
-3. In Skyward: **Install → `debian13-skyward-erhai.zip`** → choose a 16 GB+ root area
-   → wait for write/read-back → **Dual boot → Debian 13**.
-4. Login: user `erhai`, password `erhai` (root password `erhai`).
-5. Return to Android from Debian:
-   ```sh
-   sudo skyward-to-android --dry-run
-   sudo skyward-to-android
-   ```
-   `--force` (zero-pad shorter images) is the **default**; use `--no-force` to require
-   exact partition sizes. Custom kernels can be preserved via Skyward's saved store or
-   `/usr/share/erhai-dualboot/android-custom/` — see
-   [docs/CUSTOM-ANDROID.md](docs/CUSTOM-ANDROID.md).
-6. If Debian does not boot, recover with fastboot; see [docs/RECOVERY.md](docs/RECOVERY.md).
+Details: [docs/UPDATE-PACKS.md](docs/UPDATE-PACKS.md).
+
+## Quick start (fresh 1.1.x install)
+
+1. **Read [docs/FLASHING.md](docs/FLASHING.md)** and back up Android.
+2. Flash the Skyward recovery: `fastboot flash recovery skyward_erhai_los24_vendor.img; fastboot reboot recovery`.
+3. Skyward → Install → `debian14-forky-skyward-erhai-<ver>.zip` → 16 GB+ area → **Dual boot → Debian 14 (forky)**.
+4. Login `erhai` / `erhai`; check `cat /etc/os-release` (`forky`), `erhai-update-pack-info`, `sudo erhai-hw-diag`.
+5. Return to Android: `sudo skyward-to-android` (1.1.1 auto-detects the saved Skyward store; `--dry-run` shows the source). Default zero-pads shorter images; `--no-force` exact.
+6. Sensor import if needed: `sudo erhai-import-sensors-from-persist && sudo reboot`.
+7. Camera/flashlight logs (1.1.1): `sudo erhai-camera-diag --target all --launch snapshot`.
 
 ## Documentation
 
 | Guide | Contents |
 |---|---|
-| [docs/STATUS.md](docs/STATUS.md) | Per-feature status, tester report, known issues, manual checklist |
-| [docs/FLASHING.md](docs/FLASHING.md) | Requirements, backup, Skyward install, return to Android, custom kernel |
-| [docs/RECOVERY.md](docs/RECOVERY.md) | `/skyward/map is missing`, raw init_boot, fastboot restore, wrap tool |
-| [docs/BUILDING.md](docs/BUILDING.md) | Rebuilding rootfs/init_boot/package/recovery and verification |
-| [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) | 40-feature Ubuntu-parity scanner, first-run results, gap analysis |
-| [docs/CUSTOM-ANDROID.md](docs/CUSTOM-ANDROID.md) | Preserving a custom Android boot image / kernel |
-| [docs/DETAILED-GUIDE.md](docs/DETAILED-GUIDE.md) | Full engineering guide (boot design, validation, provenance) |
-| [BUILD_REPORT.md](BUILD_REPORT.md) | Detailed build/provenance evidence |
-| [release/evidence/](release/evidence/) | Logs, analysis and verification reports |
+| [docs/STATUS.md](docs/STATUS.md) | Current forky status, tester report, known issues, manual checklist |
+| [docs/FLASHING.md](docs/FLASHING.md) | Requirements, backup, Skyward install, return to Android, recovery, sensors |
+| [docs/BUILDING.md](docs/BUILDING.md) | Forky builder, `SUITE` policy, overlay, verifiers, package, 1.1.1 media/kernel |
+| [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) | 40-feature scanner, forky vs Debian 13/GNOME 48 gap, camera/sensor findings |
+| [docs/MEDIA.md](docs/MEDIA.md) | Adreno 830 codec matrix (AV1/HEVC/H.264/VP8/VP9 de/en), qcom-va-driver, AV1 kernel patches, software fallbacks |
+| [docs/CAMERA.md](docs/CAMERA.md) | Why GNOME Snapshot failed, log receivers for rear/front/flashlight |
+| [docs/SKYWARD-IMAGES.md](docs/SKYWARD-IMAGES.md) | Skyward saved-store auto-detection and automatic Android image restore |
+| [docs/UPDATE-PACKS.md](docs/UPDATE-PACKS.md) | 1.0.0→1.1.0 and 1.1.0→1.1.1 update packs |
+| [docs/RECOVERY.md](docs/RECOVERY.md) | `/skyward/map is missing`, raw init_boot, fastboot restore |
+| [docs/CUSTOM-ANDROID.md](docs/CUSTOM-ANDROID.md) | Preserving a custom Android kernel / boot set |
+| [OBSOLETE/README.md](OBSOLETE/README.md) | Debian 13 backports and version-specific workarounds (not used by 1.1.x) |
+| [docs/DETAILED-GUIDE.md](docs/DETAILED-GUIDE.md) | Historical 1.0.0 engineering guide (Debian 13) |
 
 ## Repository layout
 
 ```
-build/            source: rootfs assembly, scripts, tests, overlay delta, initramfs,
-                  compatibility matrix, upstream kernel source, Skyward source, verifiers
-release/          user-facing scripts, tools, evidence, manifest and asset docs
-docs/             GitHub guides (build/flash/recovery/status/compatibility)
-.github/          CI workflows
-tools/            release asset assembly/upload helpers
+build/            forky rootfs builder, overlay delta, scripts, tests, verifiers,
+                  compatibility matrix, media patches, camera/flashlight/audit reports
+OBSOLETE/         Debian 13 (trixie) backport scripts, Mesa 26.1.6 fix, private iio
+update-packs/     script/overlay update packs and trixie→forky conversion helper
+release/          user-facing scripts, evidence, asset manifests
+docs/             build/flash/status/media/camera/Skyward/update-pack guides
 release-notes/    per-release notes
+.github/          CI
 ```
 
-Large binaries (Ubuntu/Debian base trees, kernel/firmware/module sets, the rootfs
-image, the ready Skyward zip and the recovery image) are **not committed**. They are
-published in the release; the binary overlay/firmware/module inputs can be extracted
-from the upstream Ubuntu image as described in [docs/BUILDING.md](docs/BUILDING.md).
+## Build target policy
 
-## What is in this port
-
-- **Debian 13 rootfs** (GNOME 48, PipeWire, libcamera, tuned/tuned-ppd, PipeWire,
-  NetworkManager, iio-sensor-proxy, etc.) built with `mmdebstrap`; no Debian kernel
-  package — the Ubuntu kernel is booted unchanged.
-- **Skyward integration**: `vendor_boot` is part of each system's boot set;
-  `dtbo` stays stock because the mainline DTB's `__symbols__` resolves all LOS24
-  fixups. Return-to-Android writes boot/init_boot/vendor_boot/dtbo, verifies SHA-256,
-  clears Skyward state and reboots.
-- **Compatibility fixes on top of the Ubuntu port**:
-  - Mesa 26.1.6 missing the Adreno 830 speedbin wildcard (`0xffff44050001`); the
-    rebuild pre-applies the 8-byte ID fix (originals kept for `--revert`).
-  - `erhai-bt-address` Python 3.13 HCI bind fallback (`bind(): wrong format` on
-    Debian vs Python 3.14 on Ubuntu).
-  - First-boot SSC sensor registry import hardened (`--force`, persist path/mount
-    fallbacks, in-tree symlinks, tolerant socinfo, `/run` log).
-  - Default `--force` zero-padding for shorter Android images (`--no-force` for exact).
-- **40-feature compatibility scanner** (`erhai-hw-diag` + `erhai-compat-report`):
-  classifies Ubuntu-table features into FAIL / PARTIAL / MANUAL / OK / UBUNTU-ONLY /
-  EXPECTED-LIMIT / OPTIONAL.
-- **Evidence**: QEMU boot, rootfs 68/68, package 19/19, 826 script checks / 9 files,
-  15 sensor-import checks, real-device logs and corrected analysis.
+- **Now → Debian 14 stable**: default target **forky testing** (`SUITE=forky`), standard
+  forky/-updates/-security suites; no backports/pins.
+- **After Debian 14 becomes stable**: build the same tree with `SUITE=stable
+  UPDATE_SUITE=stable-updates SECURITY_SUITE=stable-security` (or the stable
+  codename). Nothing in the active builder/scripts pins a package version.
+- **sid / Debian 15+**: `SUITE=sid UPDATE_SUITE= SECURITY_SUITE=` or next testing
+  suite; `apt full-upgrade` from a forky install is intended to keep working.
 
 ## Known issues / out of scope
 
-- **Pogo keyboard and touch pen are unknown/untested** on Debian (see STATUS).
-- **SSC sensor import** was failing on the first report; the import path was hardened;
-  confirm with `erhai-sensors-rpcd`, `erhai-sensors-gate`, `iio-sensor-proxy` after
-  the one-time import + reboot.
-- **Camera preview** is unverified (`csiphy 4 init fail` in dmesg); video nodes and
-  `gnome-snapshot` are present.
-- **`erhai-physical-platform.service`** fails because the Ubuntu port's early-initramfs
-  VM-identity correction is not in the Debian initramfs. Outside the support table.
-- **GNOME 48 vs Ubuntu GNOME 50**: automatic-brightness curve, brightness persistence,
-  power-key lock and external-touch mapping are Ubuntu GNOME 50 patches; Debian can
-  approximate some but not all.
-- **Ubuntu-only, intentionally not ported**: snapd/Snap, Ubuntu-patched GNOME/mutter,
-  GunyahVM, qcom NPU runtime, Resources, erhai apps/APT repository/kernel/firefox.
-  Waydroid is optional and not preinstalled.
-- **Data loss / bootloader**: unlocking, flashing and switching can wipe data. Keep
-  backups; never fastboot the raw `init_boot.img`.
+- **Pogo keyboard/touchpad and touch pen: unknown/untested**.
+- **GNOME Snapshot** camera detection: Debian 13's PipeWire/libcamera 0.7 vs IPA 0.8
+  split is gone on forky (libcamera 0.8 only); an XDP/WirePlumber start-order bug
+  is still a possible failure mode. Use `erhai-camera-diag` and see
+  `docs/CAMERA.md`; front camera remains unverified.
+- **Sensors**: distribution `iio-sensor-proxy` 3.9 + `libssc2`; the old private
+  Debian 13 backport is OBSOLETE. SSC stream-delivery tuning is a no-op with stock
+  libssc2 (wake-up delivery used); confirm with `monitor-sensor`.
+- **erhai-physical-platform.service**: Ubuntu early-initramfs VM-identity fix not
+  ported (outside the 40-row table).
+- **Media**: hardware supports H.264/HEVC/VP9/AV1 decode and H.264/HEVC encode;
+  **VP8 de/en and VP9 encode are software-only**; AV1 hardware decode is enabled
+  with the patched kernel module in 1.1.1 and must be qualified on device
+  (`erhai-media-diag`, `qcom-va-driver-tests`); dav1d is the fallback.
+- Ubuntu-only: snapd/Snap, GunyahVM, qcom NPU, Resources, erhai APT/apps/kernel/
+  firefox. Waydroid optional.
+- Unlocking/flashing/switching can wipe data; keep backups; never fastboot raw
+  `init_boot.img`.
 
-## Provenance and credits
+## Provenance
 
-Derived from the Ubuntu 26.04 port by **yzddmr6**:
-[onepluspad-2pro-mainline](https://github.com/yzddmr6/onepluspad-2pro-mainline)
-(GPL-2.0-only integration code; kernel and third-party components keep their own
-licenses). Skyward recovery is based on **AHin16/Skyward** `0.6.1_Hinser`, extended
-with our `vendor_boot` support (`skyward-vendor-boot.patch`). Kernel, firmware and
-vendor blobs come from the upstream port and the OnePlus/LineageOS sources; see
-[NOTICE](NOTICE) and [BUILD_REPORT.md](BUILD_REPORT.md). Original integration work
-in this repository is GPL-2.0-only unless a file says otherwise.
+Derived from yzddmr6's Ubuntu erhai port
+([onepluspad-2pro-mainline](https://github.com/yzddmr6/onepluspad-2pro-mainline))
+and AHin16/Skyward `0.6.1_Hinser` + `skyward-vendor-boot.patch`. Original
+integration work is GPL-2.0-only; third-party components/firmware keep their
+licenses ([NOTICE](NOTICE)); firmware is not relicensed.
 
 ## License
 
-[GPL-2.0-only](LICENSE), except third-party components which retain their own licenses
-(see [NOTICE](NOTICE)). Firmware is not relicensed.
+[GPL-2.0-only](LICENSE), except third-party components which retain their licenses.
