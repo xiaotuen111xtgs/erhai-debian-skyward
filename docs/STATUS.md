@@ -1,6 +1,6 @@
 # Status — Debian forky (1.1.x)
 
-Updated 2026-12-25 for **1.1.0/1.1.1 (Debian forky / GNOME 51)**. The 1.0.0
+Updated 2026-12-25 for **1.1.0/1.1.1 (Debian forky / GNOME 51)**. 1.1.1 adds media acceleration, camera/flashlight log receivers and Skyward Android image auto-detection. The 1.0.0
 (Debian 13) table is preserved in [DETAILED-GUIDE.md](DETAILED-GUIDE.md) and
 `release/evidence/FIRST-RUN-ANALYSIS.md`.
 
@@ -20,12 +20,12 @@ Updated 2026-12-25 for **1.1.0/1.1.1 (Debian forky / GNOME 51)**. The 1.0.0
 | Bluetooth (WCN7860 / BlueZ 5.82) | ✅ Tester-confirmed; Python 3.14 forky | `erhai-bt-address` fallback works on 3.13/3.14; address derived from UFS serial |
 | Battery / UPower | ✅ Auto-evidence (1.0.0) | qcom-battmgr-bat; charge protocols manual |
 | Video decode/encode | 🟡 see MEDIA.md | forky qcom-va-driver 1.1.0 + FFmpeg 9.1 + GStreamer 1.28; 1.1.1 adds matrix/AV1 module/software fallbacks |
-| Camera (rear/front) | 🟡 forky likely fixes Snapshot | Debian 13 issue: PipeWire libcamera 0.7 vs IPA 0.8; forky has libcamera 0.8 only. A XDP/WirePlumber ordering bug can still hide cameras. Use `sudo erhai-camera-diag --target all --launch snapshot`; front unverified |
-| Flashlight | 🟡 Manual; logs in 1.1.1 | `erhai-torch` extension drives white:flash-0/1 via logind; metadata 48–52, GNOME 51 API audit passed; `erhai-camera-diag --target flashlight` |
+| Camera (rear/front) | 🟡 forky likely fixes Snapshot; log receivers in 1.1.1 | Debian 13 issue: PipeWire libcamera 0.7 vs IPA 0.8; forky has libcamera 0.8 only. A XDP/WirePlumber ordering bug can still hide cameras. Use `sudo erhai-camera-diag --target all --launch snapshot`; front unverified |
+| Flashlight | 🟡 Manual; log receiver in 1.1.1 | `erhai-torch` extension drives white:flash-0/1 via logind; metadata 48–52, GNOME 51 API audit passed; `erhai-camera-diag --target flashlight` |
 | **Pogo keyboard / touchpad** | ❓ **Unknown** | attach cover, rerun `erhai-hw-diag`, test keys/F1–F12/Esc/touchpad |
 | **Touch pen / stylus** | ❓ **Unknown** | NVTCapacitivePen input present; pressure/hover/charge untested |
 | SSC accelerometer / ALS / compass / gyro | 🟡 Tester-reported on 1.0.0; forky pending | forky uses distro `iio-sensor-proxy` 3.9 + `libssc2` (private Debian-13 backport is OBSOLETE); stock libssc2 lacks the SSC suspend/batch env tuning, so accelerometer uses wake-up delivery; `erhai-sensors-ssc-delivery` is a no-op. Verify `ssccli`/`monitor-sensor` |
-| Camera GNOME Snapshot | 🟡 likely fixed by forky; log receiver | see CAMERA.md |
+| Camera GNOME Snapshot | 🟡 likely fixed by forky; `erhai-camera-diag` | see CAMERA.md |
 | Auto-rotate/auto-brightness/compass | 🟡 depends on sensors | Debian GNOME 51 auto-brightness relative algorithm; Ubuntu ColorOS curve/persistence absent |
 | `erhai-physical-platform.service` | ❌ Known failing | Ubuntu early-initramfs VM-identity correction not ported; outside the 40-row table |
 | USB/DP/charging/suspend/RTC | 🟡 manual | same hardware stack; test |

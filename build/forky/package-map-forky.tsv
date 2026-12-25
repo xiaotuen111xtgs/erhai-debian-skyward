@@ -1,0 +1,185 @@
+trixie_packages_list_entry	forky_package	forky_version	trixie_installed_version	forky_status	note
+systemd	systemd	262.2-1	257.13-1~deb13u1	present	
+systemd-sysv	systemd-sysv	262.2-1	257.13-1~deb13u1	present	
+systemd-resolved	systemd-resolved	262.2-1	257.13-1~deb13u1	present	
+dbus	dbus	1.16.6-2	1.16.2-2	present	
+dbus-user-session	dbus-user-session	1.16.6-2	1.16.2-2	present	
+udev	udev	262.2-1	257.13-1~deb13u1	present	
+kmod	kmod	34.4-1	34.2-2	present	
+locales	locales	2.44-6	2.41-12+deb13u5	present	arch:all
+console-setup	console-setup	1.250	1.242~deb13u1	present	arch:all
+keyboard-configuration	keyboard-configuration	1.250	1.242~deb13u1	present	arch:all
+kbd	kbd	2.10.0-1	2.7.1-2	present	
+tzdata	tzdata	2026f-1	2026f-0+deb13u1	present	arch:all
+ca-certificates	ca-certificates	20261130	20250419+deb13u1	present	arch:all
+sudo	sudo	1.9.17p2-13	1.9.16p2-3+deb13u5	present	
+chrony	chrony	4.9-3	4.6.1-3+deb13u2	present	
+curl	curl	8.24.0-1	8.14.1-2+deb13u7	present	
+wget	wget	1.25.0-3	1.25.0-2	present	
+openssh-server	openssh-server	1:10.6p2-1	1:10.0p1-7+deb13u4	present	
+openssh-client	openssh-client	1:10.6p2-1	1:10.0p1-7+deb13u4	present	
+less	less	710+really668-1	668-1	present	
+nano	nano	9.3-1	8.4-1+deb13u1	present	
+vim-tiny	vim-tiny	2:9.2.1479-2	2:9.1.1230-2+deb13u2	present	
+bash-completion	bash-completion	1:2.16.0-8	1:2.16.0-7	present	arch:all
+man-db	man-db	2.13.3-1	2.13.1-1	present	
+procps	procps	2:4.0.8-1.1	2:4.0.4-9	present	
+psmisc	psmisc	23.7-2+b1	23.7-2	present	
+iproute2	iproute2	7.3.0-1	6.15.0-1	present	
+iputils-ping	iputils-ping	3:20250605-1+b1	3:20240905-3	present	
+hostname	hostname	3.25+b1	3.25	present	
+adduser	adduser	3.161	3.152	present	arch:all
+passwd	passwd	1:4.20.5-1	1:4.17.4-2	present	
+login	login	1:4.16.0-2+really2.42.4-1	1:4.16.0-2+really2.41.5-0+deb13u1	present	
+usbutils	usbutils	1:019-1+b1	1:018-2	present	
+pciutils	pciutils	1:3.15.0-2	1:3.13.0-2	present	
+lsof	lsof	4.99.7+dfsg-1	4.99.4+dfsg-2	present	
+file	file	1:5.47-4	1:5.46-5	present	
+rsync	rsync	3.5.2+ds1-2	3.5.0+ds1-0+deb13u2	present	
+zip	zip	3.0-16	3.0-15+deb13u1	present	
+unzip	unzip	6.0-32	6.0-29+deb13u1	present	
+xz-utils	xz-utils	5.8.5-1	5.8.1-1+deb13u2	present	
+bzip2	bzip2	1.0.8-7	1.0.8-6	present	
+e2fsprogs	e2fsprogs	1.47.4-1+b4	1.47.2-3+b12	present	
+f2fs-tools	f2fs-tools	1.16.0-2+b2	1.16.0-1.1+b1	present	
+exfatprogs	exfatprogs	1.4.5-1	1.2.9-1+deb13u1	present	
+ntfs-3g	ntfs-3g	1:2026.11.30-2	1:2022.10.3-5+deb13u3	present	
+dosfstools	dosfstools	4.2-1.2+b1	4.2-1.2	present	
+parted	parted	3.8-3	3.6-5+deb13u1	present	
+openssl	openssl	3.6.5-2	3.5.9-1~deb13u1	present	
+htop	htop	3.5.3-1	3.4.1-5	present	
+strace	strace	7.3+ds-1	6.13+ds-1	present	
+v4l-utils	v4l-utils	1.32.0-5	1.30.1-1	present	
+wireless-regdb	wireless-regdb	2026.09.03-1	2026.09.03-1~deb13u1	present	arch:all
+iw	iw	6.17-1+b1	6.9-1+b1	present	
+rfkill	rfkill	2.42.4-1	2.41.5-0+deb13u1	present	
+wpasupplicant	wpasupplicant	2:2.11-10	2:2.10-24	present	
+network-manager	network-manager	1.58.1-1+b1	1.52.1-1	present	
+nm-connection-editor	nm-connection-editor	1.36.0-5	1.36.0-3	present	
+modemmanager	modemmanager	1.24.2-2+b1	1.24.0-1+deb13u1	present	
+mobile-broadband-provider-info	mobile-broadband-provider-info	20261111-1	20250613-2	present	arch:all
+network-manager-l10n	network-manager-l10n	1.58.1-1	1.52.1-1	present	arch:all
+dnsmasq-base	dnsmasq-base	2.93-3	2.91-1+deb13u2	present	
+ppp	ppp	2.5.5-1+1	2.5.2-1+1	present	
+bluez	bluez	5.88-1+b1	5.82-1.1	present	
+bluez-obexd	bluez-obexd	5.88-1+b1	5.82-1.1	present	
+python3	python3	3.14.8-1	3.13.5-1	present	
+python3-gi	python3-gi	3.58.1-1+b1	3.50.0-4+b1	present	
+python3-dbus	python3-dbus	1.5.1-2	1.4.0-1	present	
+python3-pyudev	python3-pyudev	0.24.4+tests-1	0.24.3-1	present	arch:all
+python3-numpy	python3-numpy	1:2.4.6+ds-5+b1	1:2.2.4+ds-1	present	
+python3-gst-1.0	python3-gst-1.0	1.28.10-1	1.26.2-1	present	
+python3-yaml	python3-yaml	6.0.3-1+b2	6.0.2-1+b2	present	
+gir1.2-glib-2.0	gir1.2-glib-2.0	2.90.2-1	2.84.4-3~deb13u5	present	
+gir1.2-gtk-3.0	gir1.2-gtk-3.0	3.24.52-3	3.24.49-3	present	
+gir1.2-gtk-4.0	gir1.2-gtk-4.0	4.24.1+ds-1	4.18.6+ds-2	present	
+libglib2.0-0t64	libglib2.0-0t64	2.90.2-1	2.84.4-3~deb13u5	present	
+libglib2.0-bin	libglib2.0-bin	2.90.2-1	2.84.4-3~deb13u5	present	
+libgudev-1.0-0	libgudev-1.0-0	238-7+b2	238-6	present	
+libpolkit-gobject-1-0	libpolkit-gobject-1-0	128-1	126-2	present	
+polkitd	polkitd	128-1	126-2	present	
+pkexec	pkexec	128-1	126-2	present	
+libqmi-glib5	libqmi-glib5	1.38.0-1+b1	1.36.0-1	present	
+libqmi-proxy	libqmi-proxy	1.38.0-1+b1	1.36.0-1	present	
+libqmi-utils	libqmi-utils	1.38.0-1+b1	1.36.0-1	present	
+libqrtr-glib0	libqrtr-glib0	1.4.0-1+b1	1.2.2-1+b2	present	
+libprotobuf-c1	libprotobuf-c1	1.5.1-1+b2	1.5.1-1	present	
+libmbim-glib4	libmbim-glib4	1.34.0-1+b1	1.32.0-1	present	
+libmbim-proxy	libmbim-proxy	1.34.0-1+b1	1.32.0-1	present	
+tuned	tuned	2.27.0-1	2.25.1-1	present	arch:all
+tuned-ppd	tuned-ppd	2.27.0-1	2.25.1-1	present	arch:all
+systemd-zram-generator	systemd-zram-generator	1.2.1-2+b2	1.2.1-2	present	
+iio-sensor-proxy	iio-sensor-proxy	3.9-1	3.7-3	present	
+libinput10	libinput10	1.33.1-1	1.28.1-1+deb13u1	present	
+libinput-bin	libinput-bin	1.33.1-1	1.28.1-1+deb13u1	present	
+libinput-tools	libinput-tools	1.33.1-1	1.28.1-1+deb13u1	present	
+evtest	evtest	1:1.36-1+b1	1:1.35-1+b1	present	
+pipewire/trixie-backports	pipewire	1.6.12-1+b1	1.6.9-2~bpo13+1	present	backport entry -> forky main
+pipewire-bin/trixie-backports	pipewire-bin	1.6.12-1+b1	1.6.9-2~bpo13+1	present	backport entry -> forky main
+pipewire-audio/trixie-backports	pipewire-audio	1.6.12-1	1.6.9-2~bpo13+1	present	backport entry -> forky main; arch:all
+pipewire-pulse/trixie-backports	pipewire-pulse	1.6.12-1+b1	1.6.9-2~bpo13+1	present	backport entry -> forky main
+pipewire-alsa/trixie-backports	pipewire-alsa	1.6.12-1+b1	1.6.9-2~bpo13+1	present	backport entry -> forky main
+wireplumber/trixie-backports	wireplumber	0.5.21-1	0.5.12-1~bpo13+1	present	backport entry -> forky main
+libspa-0.2-bluetooth/trixie-backports	libspa-0.2-bluetooth	1.6.12-1+b1	1.6.9-2~bpo13+1	present	backport entry -> forky main
+libspa-0.2-libcamera/trixie-backports	libspa-0.2-libcamera	1.6.12-1+b1	1.6.9-2~bpo13+1	present	backport entry -> forky main
+pipewire-libcamera/trixie-backports	pipewire-libcamera	1.6.12-1	1.6.9-2~bpo13+1	present	backport entry -> forky main; arch:all
+gstreamer1.0-pipewire/trixie-backports	gstreamer1.0-pipewire	1.6.12-1+b1	1.6.9-2~bpo13+1	present	backport entry -> forky main
+alsa-ucm-conf	alsa-ucm-conf	1.2.16.1-1	1.2.14-1	present	arch:all
+alsa-utils	alsa-utils	1.2.16-1	1.2.14-1	present	
+pavucontrol	pavucontrol	6.1-1+b1	6.1-1	present	
+mesa-libgallium/trixie-backports	mesa-libgallium	26.3.2-2	26.1.6-1~bpo13+1	present	backport entry -> forky main
+libgl1-mesa-dri/trixie-backports	libgl1-mesa-dri	26.3.2-2	26.1.6-1~bpo13+1	present	backport entry -> forky main
+libegl-mesa0/trixie-backports	libegl-mesa0	26.3.2-2	26.1.6-1~bpo13+1	present	backport entry -> forky main
+libgbm1/trixie-backports	libgbm1	26.3.2-2	26.1.6-1~bpo13+1	present	backport entry -> forky main
+libglx-mesa0/trixie-backports	libglx-mesa0	26.3.2-2	26.1.6-1~bpo13+1	present	backport entry -> forky main
+mesa-vulkan-drivers/trixie-backports	mesa-vulkan-drivers	26.3.2-2	26.1.6-1~bpo13+1	present	backport entry -> forky main
+mesa-va-drivers/trixie-backports	mesa-va-drivers	26.3.2-2	26.1.6-1~bpo13+1	present	backport entry -> forky main
+libdrm2	libdrm2	2.4.134-3	2.4.124-2	present	
+libdrm-amdgpu1	libdrm-amdgpu1	2.4.134-3	2.4.124-2	present	
+libdrm-common	libdrm-common	2.4.134-3	2.4.124-2	present	arch:all
+libvulkan1	libvulkan1	1.4.363.0-1	1.4.309.0-1	present	
+libegl1	libegl1	1.7.0-3+b1	1.7.0-1+b2	present	
+libgles2	libgles2	1.7.0-3+b1	1.7.0-1+b2	present	
+libgl1	libgl1	1.7.0-3+b1	1.7.0-1+b2	present	
+libva2	libva2	2.24.1-2	2.22.0-3	present	
+libva-drm2	libva-drm2	2.24.1-2	2.22.0-3	present	
+libva-x11-2	libva-x11-2	2.24.1-2	2.22.0-3	present	
+vainfo	vainfo	2.23.0-1	2.22.0+ds1-2	present	
+vulkan-tools	vulkan-tools	1.4.341.0+dfsg1-1	1.4.304.0+dfsg1-1	present	
+mesa-utils	mesa-utils	9.0.0-2+b3	9.0.0-2+b2	present	
+gstreamer1.0-vaapi	gstreamer1.0-vaapi		1.26.2-1	REMOVED	REMOVED from testing/unstable (last 1.26.8-2); old vaapi plugin gone; new VA elements vah264dec/vah265dec/vavp9dec/vaav1dec ship in gstreamer1.0-plugins-bad libgstva.so
+gstreamer1.0-plugins-bad	gstreamer1.0-plugins-bad	1.28.10-3	1.26.2-3+deb13u3	present	
+gstreamer1.0-plugins-good	gstreamer1.0-plugins-good	1.28.10-1	1.26.2-1+deb13u2	present	
+gstreamer1.0-plugins-base	gstreamer1.0-plugins-base	1.28.10-1	1.26.2-1+deb13u2	present	
+gstreamer1.0-libav	gstreamer1.0-libav	1.28.10-1	1.26.2-1+deb13u1	present	
+gstreamer1.0-gl	gstreamer1.0-gl	1.28.10-1	1.26.2-1+deb13u2	present	
+gstreamer1.0-alsa	gstreamer1.0-alsa	1.28.10-1	1.26.2-1+deb13u2	present	
+gstreamer1.0-tools	gstreamer1.0-tools	1.28.10-1	1.26.2-2	present	
+gstreamer1.0-gtk4	gstreamer1.0-gtk4	0.15.2-4	0.13.5-1	present	
+gstreamer1.0-libcamera/trixie-backports	gstreamer1.0-libcamera	0.8.0-4	0.8.0-4~bpo13+1	present	backport entry -> forky main
+libcamera0.7/trixie-backports	libcamera0.7		0.7.1-1~bpo13+1	REMOVED	REMOVED; forky ships only libcamera0.8 0.8.0-4 (use libcamera0.8 + libcamera-ipa + gstreamer1.0-libcamera; pipewire links libcamera0.8)
+libcamera0.8/trixie-backports	libcamera0.8	0.8.0-4	0.8.0-4~bpo13+1	present	backport entry -> forky main
+libcamera-ipa/trixie-backports	libcamera-ipa	0.8.0-4	0.8.0-4~bpo13+1	present	backport entry -> forky main
+libcamera-tools/trixie-backports	libcamera-tools	0.8.0-4	0.8.0-4~bpo13+1	present	backport entry -> forky main
+gnome-core	gnome-core	1:51+2	1:48+2	present	
+upower	upower	1.91.6-1	1.90.9-1	present	
+gnome-tweaks	gnome-tweaks	49.0-1	46.1-1	present	arch:all
+gnome-remote-desktop	gnome-remote-desktop	51.1-1	48.1-4	present	
+yelp	yelp	49.2-1	42.2-4+deb13u1	present	
+cracklib-runtime	cracklib-runtime	2.9.6-5.3+b2	2.9.6-5.2+b1	present	
+cups-pk-helper	cups-pk-helper	0.2.6-2.1+b1	0.2.6-2.1	present	
+desktop-base	desktop-base	14.0.0~pre3	13.0.4	present	arch:all
+at-spi2-core	at-spi2-core	2.62.2-1	2.56.2-1+deb13u2	present	
+xserver-xorg	xserver-xorg	1:7.7+26	1:7.7+24+deb13u1	present	
+xserver-xorg-input-libinput	xserver-xorg-input-libinput	1.5.0-1+b1	1.5.0-1	present	
+xserver-xorg-video-fbdev	xserver-xorg-video-fbdev	1:0.5.0-2+b3	1:0.5.0-2+b2	present	
+gnome-session-xsession	gnome-session-xsession		48.0-1+deb13u1	REMOVED	REMOVED; GNOME 51 is Wayland-only (gnome-session 51 ships only wayland-sessions/gnome.desktop; Xwayland pulled by gnome-session)
+x11-xkb-utils	x11-xkb-utils	7.7+9+b1	7.7+9	present	
+x11-xserver-utils	x11-xserver-utils	7.7+11+b1	7.7+11	present	
+switcheroo-control	switcheroo-control	3.0-4	2.6-3+b1	present	
+bolt	bolt	0.9.11-1	0.9.8-1+b1	present	
+ibus	ibus	1.5.35-1	1.5.32-2	present	
+ibus-gtk3	ibus-gtk3	1.5.35-1	1.5.32-2	present	
+ibus-gtk4	ibus-gtk4	1.5.35-1	1.5.32-2	present	
+ibus-libpinyin	ibus-libpinyin	1.16.6-1	1.15.8-2	present	arch:all
+fonts-noto-color-emoji	fonts-noto-color-emoji	2.051-1	2.051-0+deb13u1	present	arch:all
+fonts-noto-cjk	fonts-noto-cjk	1:20240730+repack1-1	1:20240730+repack1-1	present	arch:all
+fonts-dejavu-core	fonts-dejavu-core	2.37-9	2.37-8	present	arch:all
+fonts-liberation	fonts-liberation	1:2.1.5-3	1:2.1.5-3	present	arch:all
+firefox-esr	firefox-esr	153.8.0esr-2	153.5.1esr-1~deb13u1	present	
+gnome-software	gnome-software	51.1-1	48.3-2	present	
+gnome-disk-utility	gnome-disk-utility	46.1-3	46.1-2+b1	present	
+gnome-calculator	gnome-calculator	1:51.1-1	1:48.1-2+b1	present	
+(not in trixie list)	gnome-snapshot	51.0-2	48.0.1-1	added	IN TRIXIE TOO: gnome-core 48 Depends included gnome-snapshot (>=47~), trixie rootfs installed 48.0.1-1; forky 51.0-2 still depends on it (camera app: gstreamer1.0-libcamera + libcamera-ipa 0.8 + PipeWire libcamera 0.8). Listed explicitly for clarity/verification
+(not in trixie list)	showtime	50.1.1-1		added	NEW: GNOME 51 video player, Depends of gnome-core 51 (replaces totem in gnome-core)
+(not in trixie list)	gnome-terminal	3.60.0-6	3.56.2-2	added	COMPAT: trixie pulled it via gnome-core 48; forky gnome-core 51 pulls ptyxis 50.1 instead. Kept explicitly so existing overlay favorites (org.gnome.Terminal.desktop) and trixie-era docs/tests keep working; drop if switching to ptyxis
+(not in trixie list)	libssc2	0.4.4-2.1		added	NEW: explicit; forky iio-sensor-proxy 3.9-1 Depends libssc2 0.4.4-2.1 (distro iio-sensor-proxy now built with SSC)
+(not in trixie list)	qcom-va-driver	1.1.0-1		added (active)	ACTIVE in forky list (appended 15:52): packaged Qualcomm Iris V4L2 VA-API driver; installs dri/qcom_drv_video.so + dri/msm_drv_video.so (NO v4l2_drv_video.so). Overlay erhai-iris-vaapi moved to OBSOLETE/debian13-backports/erhai-iris-vaapi; verify_rootfs.py now checks qcom-va-driver + those files. Kernel-patch caveat (some VPP/decode-order features need newer qcom-iris patches than 7.4.0-rc2) applies
+(not in trixie list)	gnome-shell-extension-kimpanel	0.0~git20261101.b91a977-1		added/optional	OPTIONAL: forky main 0.0~git20261101 (shell 51, pulls fcitx5); overlay still ships kimpanel@kde.org metadata without 51
+(not in trixie list)	totem	43.2-12	43.2-3	added/optional	OPTIONAL: still in forky (43.2-12), no longer pulled by gnome-core 51
+(not in trixie list)	gnome-console	51.0-2		added/optional	OPTIONAL: still in forky (51.0-2), no longer pulled by gnome-core 51 (ptyxis is default)
+(not in trixie list)	lz4	1.10.0-10		present-in-forky	added explicitly (also in repo's in-progress forky list); tiny lz4 CLI for initramfs/image tooling; not needed by any forky dependency
+(not in trixie list)	gnome-shell	51.0-4+b1	51.7-0+deb13u2	added	added explicitly: Provides polkit-1-auth-agent; without it apt picks xfce-polkit (+7 Xfce pkgs) for nm-connection-editor since policykit-1-gnome is gone; also clearer capability check
+(not in trixie list)	qcom-va-driver-tests	1.1.0-1		added (active)	ACTIVE in forky list (appended 15:52): upstream qcom-va-driver test binaries for on-device VA validation (small)
+(not in trixie list)	ffmpeg	7:9.1-3+b1		added (active)	ACTIVE in forky list (appended 15:52): ffmpeg CLI/libs for software fallback/encoding; adds libavdevice63, libavc1394-0, libiec61883-0, libxcb-shape0, libxv1 in simulation
+(not in trixie list)	gstreamer1.0-dav1d	0.15.4-2		added (active)	ACTIVE in forky list (appended 15:52): GStreamer dav1d AV1 decoder (software fallback; Iris has no AV1 decode)
