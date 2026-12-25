@@ -1,0 +1,29 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-only
+# Enable/disable the AV1-capable patched qcom-iris kernel module (1.1.1).
+# The stock module is kept for rollback; a reboot is required after changes.
+set -euo pipefail
+REL=7.4.0-rc2-erhai-dev-ge87020348141-af979cf31
+MOD=/usr/lib/modules/$REL/kernel/drivers/media/platform/qcom/iris/qcom-iris.ko
+STOCK=/usr/share/erhai-media/qcom-iris-stock.ko
+AV1=/usr/share/erhai-media/qcom-iris-av1.ko
+case "${1:-status}" in
+  status)
+    echo "live:  $MOD"; ls -l "$MOD" 2>/dev/null || true
+    echo "stock: $STOCK"; ls -l "$STOCK" 2>/dev/null || true
+    echo "av1:   $AV1"; ls -l "$AV1" 2>/dev/null || true
+    if [ -f "$MOD" ] && [ -f "$AV1" ] && cmp -s "$MOD" "$AV1"; then echo "state: AV1 module installed"; else echo "state: stock/other module installed"; fi
+    echo "loaded: $(lsmod 2>/dev/null | awk '$1=="qcom_iris"{print $1" "$2}' || true)"
+    ;;
+  enable|disable)
+    [ "$(id -u)" -eq 0 ] || { echo "run as root (sudo $0 $1)" >&2; exit 1; }
+    src=$AV1; [ "$1" = disable ] && src=$STOCK
+    [ -f "$src" ] || { echo "missing $src" >&2; exit 1; }
+    install -D -m 0644 "$src" "$MOD"
+    if command -v depmod >/dev/null 2>&1; then depmod -a "$REL" || true; fi
+    sync
+    echo "installed $(basename "$src") -> $MOD; REBOOT to load it"
+    echo "Note: the module is loaded at boot; no automatic unload/rmmod is attempted."
+    ;;
+  *) echo "usage: sudo $0 status|enable|disable" >&2; exit 2 ;;
+esac
