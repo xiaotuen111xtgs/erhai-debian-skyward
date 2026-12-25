@@ -1,0 +1,276 @@
+# Debian forky (testing, Debian 14) arm64 erhai rootfs package list.
+# Installed with --no-install-recommends (mmdebstrap --variant=apt).
+#
+# No trixie-backports and no package-version pins: every package below resolves
+# from forky / forky-updates / forky-security main (and contrib/non-free-firmware
+# where apt needs them), so the rootfs keeps working across Debian 14 stable,
+# sid and later releases. See REPORT.md and package-map-forky.tsv for the full
+# trixie -> forky mapping and evidence (queried 2026-12-25).
+#
+# Legend:
+#   (plain)        present in forky, name unchanged
+#   # REMOVED ...  was in the trixie list, no longer exists in forky
+#   # OPTIONAL ... still exists in forky; not installed by default (see REPORT)
+
+# --- base system & utilities ---
+systemd
+systemd-sysv
+systemd-resolved
+dbus
+dbus-user-session
+udev
+kmod
+locales
+console-setup
+keyboard-configuration
+kbd
+tzdata
+ca-certificates
+sudo
+chrony
+curl
+wget
+openssh-server
+openssh-client
+less
+nano
+vim-tiny
+bash-completion
+man-db
+procps
+psmisc
+iproute2
+iputils-ping
+hostname
+adduser
+passwd
+login
+usbutils
+pciutils
+lsof
+file
+rsync
+zip
+unzip
+xz-utils
+lz4
+bzip2
+
+# --- filesystems / storage tools ---
+e2fsprogs
+f2fs-tools
+exfatprogs
+ntfs-3g
+dosfstools
+parted
+openssl
+htop
+strace
+v4l-utils
+
+# --- networking ---
+wireless-regdb
+iw
+rfkill
+wpasupplicant
+network-manager
+nm-connection-editor
+modemmanager
+mobile-broadband-provider-info
+network-manager-l10n
+dnsmasq-base
+ppp
+
+# --- bluetooth ---
+bluez
+bluez-obexd
+
+# --- erhai device stack deps (sensors/audio/settings/support packages) ---
+python3
+python3-gi
+python3-dbus
+python3-pyudev
+python3-numpy
+python3-gst-1.0
+python3-yaml
+gir1.2-glib-2.0
+gir1.2-gtk-3.0
+gir1.2-gtk-4.0
+libglib2.0-0t64
+libglib2.0-bin
+libgudev-1.0-0
+libpolkit-gobject-1-0
+polkitd
+pkexec
+libqmi-glib5
+libqmi-proxy
+libqmi-utils
+libqrtr-glib0
+libprotobuf-c1
+libmbim-glib4
+libmbim-proxy
+tuned
+tuned-ppd
+systemd-zram-generator
+iio-sensor-proxy
+libssc2
+# ^ forky iio-sensor-proxy 3.9-1 links libssc2 (Debian now builds it with SSC); kept explicit
+libinput10
+libinput-bin
+libinput-tools
+evtest
+
+# --- audio: PipeWire 1.6.12 / WirePlumber 0.5.21 (forky main; trixie used backports) ---
+# All PipeWire/WirePlumber/libcamera packages below come from forky main; no /trixie-backports suffix.
+pipewire
+pipewire-bin
+pipewire-audio
+pipewire-pulse
+pipewire-alsa
+wireplumber
+libspa-0.2-bluetooth
+libspa-0.2-libcamera
+pipewire-libcamera
+gstreamer1.0-pipewire
+alsa-ucm-conf
+alsa-utils
+pavucontrol
+
+# --- graphics / video: Mesa 26.3.2 + libcamera 0.8.0-4 (forky main; trixie used backports) ---
+# Mesa 26.3.2 is in forky main. It already contains the Adreno 830 speedbin wildcard 0xffff44050001,
+# so erhai-mesa-a830-fix (Mesa 26.1.6 8-byte patch) is OBSOLETE and MUST NOT be applied.
+mesa-libgallium
+libgl1-mesa-dri
+libegl-mesa0
+libgbm1
+libglx-mesa0
+mesa-vulkan-drivers
+mesa-va-drivers
+libdrm2
+libdrm-amdgpu1
+libdrm-common
+libvulkan1
+libegl1
+libgles2
+libgl1
+libva2
+libva-drm2
+libva-x11-2
+vainfo
+vulkan-tools
+mesa-utils
+# REMOVED in forky: gstreamer1.0-vaapi (last 1.26.8-2) was removed from testing/unstable.
+# libgstva.so from gstreamer1.0-plugins-bad now provides vah264dec/vah265dec/vavp9dec/vaav1dec;
+# the old vaapih264dec/vaapipostproc/vaapisink elements are gone. No replacement package.
+gstreamer1.0-plugins-bad
+gstreamer1.0-plugins-good
+gstreamer1.0-plugins-base
+gstreamer1.0-libav
+gstreamer1.0-gl
+gstreamer1.0-alsa
+gstreamer1.0-tools
+gstreamer1.0-gtk4
+gstreamer1.0-libcamera
+# REMOVED: libcamera0.7 (0.7.1-1~bpo13+1 was trixie-backports only; no such binary package in forky).
+# forky ships libcamera 0.8.0-4 only; GStreamer, PipeWire, IPA and libcamera-tools all link libcamera0.8.
+libcamera0.8
+libcamera-ipa
+libcamera-tools
+
+# --- GNOME 51 desktop (GNOME 48 -> 51: Wayland-only, ptyxis/papers/loupe/showtime/resources/localsearch) ---
+# gnome-shell is listed explicitly on purpose: it Provides polkit-1-auth-agent.
+# Without it, nm-connection-editor's `policykit-1-gnome | polkit-1-auth-agent`
+# fallback picks xfce-polkit in forky (policykit-1-gnome no longer exists) and
+# pulls 7 unneeded Xfce packages (xfce-polkit, xfconf, libxfce4ui*, libxfce4util*).
+# With gnome-shell in the explicit list, apt selects gnome-shell instead
+# (validated with apt-get -s: 1174 -> 1167 packages, xfce-polkit gone).
+gnome-shell
+gnome-core
+gnome-snapshot
+showtime
+gnome-terminal
+# ^ gnome-core 51 Depends: ptyxis, gnome-snapshot, showtime, papers, loupe, resources, localsearch.
+#   gnome-snapshot+showtime listed explicitly for clarity/verification. gnome-terminal is NOT pulled
+#   by gnome-core 51 anymore (gnome-core 48 pulled it); it is kept explicitly for overlay favorites
+#   (org.gnome.Terminal.desktop) and trixie-era tests. Drop it if you switch favorites to ptyxis.
+upower
+gnome-tweaks
+gnome-remote-desktop
+yelp
+cracklib-runtime
+cups-pk-helper
+desktop-base
+at-spi2-core
+# Legacy X11 stack: kept for parity/rescue (xserver-xorg-core is 5 packages / small). GNOME 51 has no
+# X11 session; gdm3 51 still Depends x11-xserver-utils/x11-common and Recommends x11-xkb-utils.
+xserver-xorg
+xserver-xorg-input-libinput
+xserver-xorg-video-fbdev
+# REMOVED: gnome-session-xsession does not exist in forky. GNOME 51 is Wayland-only:
+# gnome-session 51 ships /usr/share/wayland-sessions/gnome.desktop only; Xwayland (pulled by
+# gnome-session) still runs X11 apps. The xserver-xorg* entries above are legacy/optional.
+x11-xkb-utils
+x11-xserver-utils
+switcheroo-control
+bolt
+ibus
+ibus-gtk3
+ibus-gtk4
+ibus-libpinyin
+fonts-noto-color-emoji
+fonts-noto-cjk
+fonts-dejavu-core
+fonts-liberation
+firefox-esr
+# explicit parity entries (gnome-core 51 still pulls gnome-software; plugin-deb is a hard dep)
+gnome-software
+gnome-disk-utility
+gnome-calculator
+
+# ===========================================================================
+# Removed / renamed / optional reference (NOT installed by this list)
+# ===========================================================================
+# REMOVED (were in trixie packages.list; no forky package):
+#   gstreamer1.0-vaapi      -> removed upstream; VA elements now in gstreamer1.0-plugins-bad (libgstva.so)
+#   libcamera0.7            -> removed; forky has libcamera0.8 only (0.8.0-4)
+#   gnome-session-xsession  -> removed; GNOME 51 is Wayland-only (gnome-session 51)
+#
+# GNOME 48 -> 51 app/package transitions pulled in automatically by gnome-core 51:
+#   gnome-terminal (from gnome-core 48) -> ptyxis 50.1 (also keeps gnome-terminal above for compat)
+#   evince/evince-common -> papers; eog -> loupe; totem -> showtime; gnome-system-monitor -> resources;
+#   tracker/tracker-extract -> localsearch; gnome-bluetooth -> gnome-bluetooth-sendto;
+#   gedit/gnome-text-editor stays; gnome-console (kgx) exists but is NOT pulled (ptyxis is default);
+#   showtime 50.1.1 replaces totem (gnome-core 51 Depends showtime only; trixie had `totem | showtime`);
+#   gnome-snapshot 51.0-2 stays a gnome-core Depends (already pulled as 48.0.1-1 in trixie).
+#
+# OPTIONAL packages still available in forky main, worth considering:
+# OPTIONAL totem                43.2-12          legacy GNOME video player (gnome-core 51 uses showtime)
+# OPTIONAL gnome-console        51.0-2           kgx console (ptyxis is the gnome-core 51 default)
+# qcom-va-driver is now ACTIVE (see the forky video/VA section at the end): the overlay's
+# hand-built erhai-iris-vaapi (dri/v4l2_drv_video.so + msm_drv_video.so symlink) moved to
+# OBSOLETE/debian13-backports/erhai-iris-vaapi; forky uses the packaged driver.
+# OPTIONAL gnome-shell-extension-kimpanel 0.0~git20261101.b91a977-1  forky package (shell 51); pulls fcitx5 +
+#         fcitx5-module-kimpanel (~13 packages) and ships the same kimpanel@kde.org path as the overlay copy.
+# OPTIONAL hexagonrpcd          0.4.0-2 + libhexagonrpc0.4  forky packages; overlay ships newer hexagonrpc 0.5.0
+#         + erhai patches at /usr/lib/erhai/sensors/bin/hexagonrpcd, so not installed as packages.
+# OPTIONAL libcamera-v4l2       0.8.0-4          pulled automatically by libcamera-tools in forky.
+#
+# Not in this list on purpose: firmware-* / linux-image-* (overlay supplies erhai firmware + Ubuntu kernel),
+# snapd/ubuntu-* (Ubuntu-only), power-profiles-daemon (conflicts with tuned-ppd).
+
+# --- forky video/VA additions (active; appended 15:52, aligned with repo's in-progress list) ---
+# qcom-va-driver 1.1.0-1: packaged Qualcomm Iris V4L2 VA-API driver; installs
+#   /usr/lib/aarch64-linux-gnu/dri/qcom_drv_video.so + msm_drv_video.so (NO v4l2_drv_video.so).
+#   The old hand-built overlay driver (erhai-iris-vaapi: v4l2_drv_video.so + msm symlink) moved
+#   to OBSOLETE/debian13-backports/erhai-iris-vaapi. GStreamer needs GST_VA_ALL_DRIVERS=1
+#   (set in overlay /usr/lib/environment.d/60-erhai-video.conf). Its README notes some features
+#   need newer qcom-iris kernel patches than the Ubuntu 7.4.0-rc2 kernel; decode/VPP still
+#   works, to be confirmed on device.
+# qcom-va-driver-tests 1.1.0-1: upstream VA driver test binaries (small; on-device validation).
+# ffmpeg 7:9.1-3+b1 + gstreamer1.0-dav1d 0.15.4-2: software decode/fallback for codecs without
+#   Iris hardware support (AV1 via dav1d/SVT-AV1, VP8/VP9 encode, etc.) and ffmpeg CLI/plugins.
+qcom-va-driver
+qcom-va-driver-tests
+ffmpeg
+gstreamer1.0-dav1d
+ptyxis
