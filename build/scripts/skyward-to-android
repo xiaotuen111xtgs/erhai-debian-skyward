@@ -7,11 +7,13 @@
 # Skyward keeps the two systems' boot sets in the phone's userdata and swaps
 # them through the active A/B slot. Debian runs its mainline kernel and DTB
 # out of the active slot, so Skyward's own recovery may not come up under
-# that kernel. This script is the reliable way back: it writes the saved
-# Android boot set (boot, init_boot, vendor_boot and, when present, dtbo)
-# straight into the active slot's partitions, reads them back and verifies
-# their SHA-256, clears Skyward's "the other system occupies this slot"
-# state so the recovery UI stays consistent, and reboots into Android.
+# that kernel. This script is the reliable way back: by default it
+# automatically detects the Android boot set Skyward saved in its userdata
+# store (verified against the state hashes), writes it straight into the
+# active slot's partitions, reads it back and verifies its SHA-256, clears
+# Skyward's "the other system occupies this slot" state so the recovery UI
+# stays consistent, and reboots into Android. Bundled stock images are only
+# a last resort when Skyward has no saved Android boot set.
 #
 # Nothing on the host is touched under --dev-dir: partitions are plain files,
 # metadata is a fixture directory, and reboots are suppressed.
@@ -44,6 +46,7 @@ unset _lib
 FROM=
 FROM_STORE=0
 NO_STORE=0
+ALLOW_BUNDLED=0
 USERDATA_OPT=
 CUSTOM_ANDROID_DIR=${SKYWARD_CUSTOM_ANDROID_DIR:-/usr/share/erhai-dualboot/android-custom}
 SYSTEM_ID=${SKYWARD_SYSTEM_ID:-$DEFAULT_SYSTEM_ID}
@@ -60,6 +63,19 @@ REBOOT_ARGUMENT=
 TMPWORK=
 BCB_MISC=
 
+# Where the Android boot set came from (explicit, store, custom, bundled) and
+# what the Skyward store probe found. STORE_SOURCE_USED is set when any image
+# in FROM came from Skyward's saved store (directly or as a custom-overlay
+# base); STORE_LAYOUT is full or legacy (a pre-vendor_boot store).
+FROM_SOURCE=
+STORE_STATE=
+STORE_ENTRY=
+STORE_LAYOUT=full
+STORE_PROBE=
+STORE_PROBE_MSG=
+STORE_USERDATA=
+STORE_SOURCE_USED=0
+
 usage() {
 	cat <<'EOF'
 Usage: skyward-to-android [OPTIONS]
@@ -69,19 +85,24 @@ Skyward's "other system occupies the slot" state, and reboot into Android.
 Run as root on Debian. Nothing is written with --dry-run.
 
 Options:
-  --from DIR          Android image directory, used as-is. By default the
-                      script prefers /usr/share/erhai-dualboot/android-custom
-                      (an overlay: put only boot.img there for a custom kernel;
-                      missing images come from the bundled set), then the
-                      Android boot set Skyward saved in its userdata store,
-                      then /usr/share/erhai-dualboot/android, then
-                      android-backup/ next to this script.
+  --from DIR          Android image directory, used as-is.
   --from-store        force using the Android boot set Skyward saved in its
-                      store (requires /metadata/skyward/systems.toml)
-  --no-store          do not try the Skyward store; use custom/bundled images
-  --userdata PATH     userdata partition/image to read the store from
-                      (default: /dev/block/by-name/userdata; with --dev-dir:
-                      DIR/userdata; env SKYWARD_USERDATA)
+                      userdata store (requires /metadata/skyward/systems.toml
+                      and a readable store; refuses instead of falling back)
+  --no-store          do not detect/use the Skyward store; use the custom
+                      folder over the bundled images, or the bundled images
+  --allow-bundled     if Skyward advertises a saved Android boot set that
+                      cannot be read or verified, fall back to the bundled
+                      stock images instead of refusing. By default a failure
+                      to use an advertised saved set is refused (exit 3), so a
+                      stock set never silently replaces the installed one.
+  --userdata PATH     userdata block device or image dump to read the store
+                      from. By default, with no --userdata, the script asks
+                      skyward-store-extract to resolve the state's
+                      [store.area].partition (normally userdata) through
+                      /dev/disk/by-partlabel, /dev/block/by-name,
+                      /dev/block/bootdevice/by-name and sysfs PARTNAME=; with
+                      --dev-dir: DIR/userdata; env SKYWARD_USERDATA.
   --slot _a|_b        assert the active slot; must agree with detected
                       evidence (GPT bit 50, androidboot.slot_suffix)
   --force             zero-pad images smaller than their partitions up to the
@@ -90,7 +111,9 @@ Options:
   --no-force          require every image to equal its partition size exactly
                       (the old pre-2026-12 default); shorter images are
                       refused instead of zero-padded.
-  --no-state          do not read or patch /metadata/skyward/systems.toml
+  --no-state          do not patch /metadata/skyward/systems.toml (it may
+                      still be read, read-only, to auto-detect Skyward's saved
+                      Android boot set; use --no-store to skip that too)
   --system-id ID      Skyward system id that must own the state before it is
                       patched (default: debian; env SKYWARD_SYSTEM_ID)
   --metadata-dir DIR  metadata root for tests; state is DIR/skyward/systems.toml
@@ -112,14 +135,32 @@ Exit codes:
   1  usage or system setup error
   2  active slot cannot be determined unambiguously
   3  preflight refused (missing/corrupt image, SHA mismatch, partition or
-     size mismatch); nothing was written
+     size mismatch, or Skyward's saved set is advertised but unusable unless
+     --allow-bundled/--no-store/--from is given); nothing was written
   4  a partition write/read-back or BCB operation failed; do not reboot
   5  images are restored and verified, but the reboot command failed
 
-The image directory must contain boot.img, init_boot.img and vendor_boot.img;
-dtbo.img is written when present. If SHA256SUMS exists, every image written
-must be listed there and match. By default shorter images are zero-padded to
-the partition (use --no-force to require exact sizes).
+Default source order (no --from/--from-store):
+  1. /usr/share/erhai-dualboot/android-custom/ overlay: files present there
+     win; missing files come from the Skyward saved set when it is available,
+     otherwise from the bundled stock set. Put boot.img there for a custom
+     kernel; if all three required images are present no base is needed.
+  2. The Android boot set Skyward saved in its store ([saved]/[store] in
+     /metadata/skyward/systems.toml), extracted from the unencrypted userdata
+     area and verified against the saved SHA-256 hashes.
+  3. The bundled stock set (/usr/share/erhai-dualboot/android/, or
+     android-backup/ next to this script) as a last resort, only when Skyward
+     has no saved Android boot set (no metadata, no state, or no [saved]).
+     If Skyward advertises a saved set that cannot be used, the script refuses
+     unless --allow-bundled, --no-store or --from is given.
+
+The image directory must contain boot.img and init_boot.img, and
+vendor_boot.img unless the selected Skyward store has a legacy layout without
+saved vendor_boot (then the installed vendor_boot is verified against the
+state and left untouched). dtbo.img is written when present. If SHA256SUMS
+exists, every image written must be listed there and match. By default shorter
+images are zero-padded to the partition (use --no-force to require exact
+sizes); an image from Skyward's saved store must already be whole-partition.
 EOF
 }
 
@@ -135,19 +176,32 @@ trap 'exit 130' HUP INT TERM
 
 # Build an effective image directory from the custom overlay folder: files
 # present there (boot.img is enough for a custom kernel) win; missing ones come
-# from the bundled Android set. A fresh SHA256SUMS is written for the result;
-# if the custom folder has its own SHA256SUMS, files it lists must match.
+# from the base directory, which is the auto-detected Skyward saved set when
+# available and the bundled set otherwise. $1 is the custom folder, $2 the
+# base folder or empty (use android_image_dir_default), $3 the base kind
+# (store, bundled, explicit or none).
+#
+# Base images are checked against the base's SHA256SUMS when it has one, and
+# custom files against the custom folder's SHA256SUMS when it has one. A fresh
+# manifest is written for the merged result. A legacy Skyward store base has
+# no vendor_boot.img; that is allowed here and the caller verifies/leaves the
+# installed vendor_boot untouched. A store base never supplies dtbo.
 android_custom_merge() {
 	acm_custom=$1
-	if [ -n "${SKYWARD_ANDROID_BASE_DIR:-}" ]; then
-		acm_base=$SKYWARD_ANDROID_BASE_DIR
-	else
+	acm_base=$2
+	acm_base_kind=${3:-none}
+	if [ -z "$acm_base" ] && [ "$acm_base_kind" != none ]; then
 		acm_base=$(android_image_dir_default 2>/dev/null || true)
+		[ -n "$acm_base" ] || acm_base_kind=none
+	fi
+	if [ "$acm_base_kind" = none ] && [ -z "$acm_base" ]; then
+		acm_base=
 	fi
 	acm_out=$TMPWORK/android-custom
 	rm -rf "$acm_out" || return 1
 	mkdir -p "$acm_out" || return 1
 	acm_used=
+	acm_no_vendor=0
 	for acm_n in boot init_boot vendor_boot; do
 		if [ -f "$acm_custom/$acm_n.img" ]; then
 			if [ -f "$acm_custom/SHA256SUMS" ]; then
@@ -159,9 +213,19 @@ android_custom_merge() {
 			cp -f "$acm_custom/$acm_n.img" "$acm_out/$acm_n.img" || return 1
 			acm_used="$acm_used $acm_n"
 		elif [ -n "$acm_base" ] && [ -f "$acm_base/$acm_n.img" ]; then
+			sums_check "$acm_base" "$acm_n.img" || {
+				warn "base $acm_n.img failed its SHA256SUMS: ${SUMS_ERROR:-mismatch}"
+				return 1
+			}
 			cp -f "$acm_base/$acm_n.img" "$acm_out/$acm_n.img" || return 1
+		elif [ "$acm_n" = vendor_boot ] && [ "$acm_base_kind" = store ] &&
+			[ -n "$acm_base" ] && [ ! -f "$acm_base/vendor_boot.img" ]; then
+			# Legacy Skyward store: vendor_boot was never rotated or saved;
+			# the caller confirms the installed one matches the state and
+			# leaves it untouched.
+			acm_no_vendor=1
 		else
-			warn "custom Android set has no $acm_n.img and no bundled image to fall back to"
+			warn "custom Android set has no $acm_n.img and no base image to fall back to"
 			return 1
 		fi
 	done
@@ -176,12 +240,20 @@ android_custom_merge() {
 		cp -f "$acm_custom/dtbo.img" "$acm_out/dtbo.img" || return 1
 		acm_dtbo=1
 		acm_used="$acm_used dtbo"
-	elif [ -n "$acm_base" ] && [ -f "$acm_base/dtbo.img" ]; then
-		cp -f "$acm_base/dtbo.img" "$acm_out/dtbo.img" || return 1
-		acm_dtbo=1
+	elif [ "$acm_base_kind" != store ] && [ -n "$acm_base" ] && [ -f "$acm_base/dtbo.img" ]; then
+		# The store has no dtbo; any other base's dtbo continues to be used
+		# for a partial custom set, as before.
+		if sums_check "$acm_base" dtbo.img; then
+			cp -f "$acm_base/dtbo.img" "$acm_out/dtbo.img" || return 1
+			acm_dtbo=1
+		else
+			warn "base dtbo.img failed its SHA256SUMS: ${SUMS_ERROR:-mismatch}"
+			return 1
+		fi
 	fi
 	: > "$acm_out/SHA256SUMS" || return 1
 	for acm_n in boot init_boot vendor_boot; do
+		[ -f "$acm_out/$acm_n.img" ] || continue
 		acm_h=$(sha_of_file "$acm_out/$acm_n.img") || return 1
 		printf '%s  %s.img\n' "$acm_h" "$acm_n" >> "$acm_out/SHA256SUMS" || return 1
 	done
@@ -189,7 +261,10 @@ android_custom_merge() {
 		acm_h=$(sha_of_file "$acm_out/dtbo.img") || return 1
 		printf '%s  dtbo.img\n' "$acm_h" >> "$acm_out/SHA256SUMS" || return 1
 	fi
-	printf '%s\n' "custom Android set: using$acm_used from $acm_custom (other images from ${acm_base:-custom only})" >&2
+	acm_base_desc=${acm_base:-custom only}
+	[ "$acm_base_kind" = store ] && acm_base_desc="Skyward saved set at $acm_base"
+	printf '%s\n' "custom Android set: using$acm_used from $acm_custom (other images from $acm_base_desc)" >&2
+	[ "$acm_no_vendor" = 0 ] || printf '%s\n' "custom Android set: no vendor_boot.img; the installed vendor_boot will be verified and left untouched" >&2
 	printf '%s\n' "$acm_out"
 }
 
@@ -206,6 +281,7 @@ while [ $# -gt 0 ]; do
 			;;
 		--from-store) FROM_STORE=1 ;;
 		--no-store) NO_STORE=1 ;;
+		--allow-bundled) ALLOW_BUNDLED=1 ;;
 		--userdata)
 			[ $# -ge 2 ] && [ -n "$2" ] || fail 1 "--userdata needs a path"
 			USERDATA_OPT=$2
@@ -320,71 +396,252 @@ part_or_fail() {
 }
 
 # ---------------------------------------------------------------------------
+# Android image source detection and the Skyward saved-store fetch.
+
+# True when the custom overlay folder holds at least one Android image.
+android_custom_present() {
+	[ -d "$CUSTOM_ANDROID_DIR" ] || return 1
+	[ -f "$CUSTOM_ANDROID_DIR/boot.img" ] || [ -f "$CUSTOM_ANDROID_DIR/init_boot.img" ] ||
+		[ -f "$CUSTOM_ANDROID_DIR/vendor_boot.img" ] || [ -f "$CUSTOM_ANDROID_DIR/dtbo.img" ]
+}
+
+# True when the custom overlay alone provides all three normal images.
+android_custom_has_required() {
+	[ -f "$CUSTOM_ANDROID_DIR/boot.img" ] && [ -f "$CUSTOM_ANDROID_DIR/init_boot.img" ] &&
+		[ -f "$CUSTOM_ANDROID_DIR/vendor_boot.img" ]
+}
+
+find_store_extractor() {
+	if [ -x "$SCRIPT_DIR/skyward-store-extract" ]; then
+		printf '%s\n' "$SCRIPT_DIR/skyward-store-extract"
+		return 0
+	fi
+	if [ -x /usr/sbin/skyward-store-extract ]; then
+		printf '%s\n' /usr/sbin/skyward-store-extract
+		return 0
+	fi
+	return 1
+}
+
+# Set STORE_USERDATA_ARG for skyward-store-extract. Empty means the helper
+# resolves the partition named by the state's [store.area].partition. Returns
+# 1 when a --dev-dir fixture has no userdata file: fixture runs must never let
+# the helper fall back to the host's real block devices.
+store_userdata_setting() {
+	STORE_USERDATA_ARG=
+	if [ -n "$USERDATA_OPT" ]; then
+		STORE_USERDATA_ARG=$USERDATA_OPT
+		return 0
+	fi
+	if [ -n "${SKYWARD_USERDATA:-}" ]; then
+		STORE_USERDATA_ARG=$SKYWARD_USERDATA
+		return 0
+	fi
+	if [ -n "$DEV_DIR" ]; then
+		if [ -e "$DEV_DIR/userdata" ]; then
+			STORE_USERDATA_ARG=$DEV_DIR/userdata
+			return 0
+		fi
+		return 1
+	fi
+	return 0
+}
+
+# Probe Skyward's state and, when it advertises a saved Android boot set,
+# extract it into <outdir> with skyward-store-extract. Returns:
+#   0  extracted (STORE_STATE, STORE_ENTRY, STORE_LAYOUT set)
+#   1  no saved Android boot set exists (no metadata partition, no state file,
+#      or the state has no [saved]): a bundled fallback is allowed
+#   2  a saved set is advertised (or metadata exists) but cannot be used:
+#      callers must refuse unless --allow-bundled/--no-store/--from is given
+store_probe_and_extract() {
+	spe_out=$1
+	STORE_STATE=
+	STORE_ENTRY=
+	STORE_LAYOUT=full
+	STORE_PROBE=
+	STORE_PROBE_MSG=
+	STORE_USERDATA=
+	rm -rf "$spe_out" 2>/dev/null || true
+	if ! metadata_root; then
+		if [ "${METADATA_FAILURE:-none}" = no-partition ]; then
+			STORE_PROBE=no-metadata
+			STORE_PROBE_MSG=${METADATA_ERROR:-no metadata partition found}
+			return 1
+		fi
+		STORE_PROBE=metadata-error
+		STORE_PROBE_MSG="cannot read Skyward metadata: ${METADATA_ERROR:-unknown mount/read error}"
+		return 2
+	fi
+	spe_state=$(metadata_state_path) || {
+		STORE_PROBE=metadata-error
+		STORE_PROBE_MSG="cannot derive the Skyward state path from ${METADATA_ROOT:-the metadata root}"
+		return 2
+	}
+	if [ ! -e "$spe_state" ]; then
+		STORE_PROBE=no-state
+		STORE_PROBE_MSG="no Skyward state at $spe_state"
+		return 1
+	fi
+	if [ ! -r "$spe_state" ]; then
+		STORE_PROBE=metadata-error
+		STORE_PROBE_MSG="Skyward state $spe_state is not readable"
+		return 2
+	fi
+	STORE_STATE=$spe_state
+	if ! toml_has_section "$spe_state" saved; then
+		STORE_PROBE=no-saved
+		STORE_PROBE_MSG="Skyward state $spe_state has no saved Android boot set ([saved] is absent)"
+		return 1
+	fi
+	spe_saved_entry=$(toml_get_section "$spe_state" saved entry)
+	spe_store_boot=$(toml_get_section "$spe_state" store boot)
+	spe_has_area=0
+	toml_has_section "$spe_state" store.area && spe_has_area=1
+	if [ -z "$spe_saved_entry" ] || [ -z "$spe_store_boot" ] || [ "$spe_has_area" != 1 ]; then
+		STORE_PROBE=malformed-state
+		STORE_PROBE_MSG="Skyward state $spe_state advertises [saved] but lacks usable [store]/[store.area] fields; inspect it with skyward-status"
+		return 2
+	fi
+	spe_helper=$(find_store_extractor) || {
+		STORE_PROBE=missing-helper
+		STORE_PROBE_MSG="skyward-store-extract helper not found next to $SCRIPT_DIR or in /usr/sbin"
+		return 2
+	}
+	if ! store_userdata_setting; then
+		STORE_PROBE=missing-userdata
+		STORE_PROBE_MSG="no userdata fixture $DEV_DIR/userdata for --dev-dir; cannot read Skyward's store"
+		return 2
+	fi
+	if [ -n "$STORE_USERDATA_ARG" ]; then
+		"$spe_helper" --state "$spe_state" --userdata "$STORE_USERDATA_ARG" --out "$spe_out" \
+			>"$TMPWORK/store-extract.out" 2>"$TMPWORK/store-extract.err"
+	else
+		"$spe_helper" --state "$spe_state" --out "$spe_out" \
+			>"$TMPWORK/store-extract.out" 2>"$TMPWORK/store-extract.err"
+	fi
+	spe_rc=$?
+	if [ "$spe_rc" != 0 ]; then
+		STORE_PROBE=extract-failed
+		STORE_PROBE_MSG=$(cat "$TMPWORK/store-extract.err" 2>/dev/null)
+		[ -n "$STORE_PROBE_MSG" ] || STORE_PROBE_MSG="skyward-store-extract failed with exit code $spe_rc"
+		return 2
+	fi
+	STORE_ENTRY=$(toml_get_section "$spe_state" saved entry)
+	STORE_USERDATA=$STORE_USERDATA_ARG
+	spe_vendor=$(toml_get_section "$spe_state" store vendor_boot)
+	case $spe_vendor in
+		'' | 0) STORE_LAYOUT=legacy ;;
+		*) STORE_LAYOUT=full ;;
+	esac
+	STORE_PROBE=ok
+	return 0
+}
+
+# ---------------------------------------------------------------------------
 # Preflight: image set, slot, partitions, sizes, SHA-256.
 
 acquire_switch_lock
 
+# Preflight only reads Skyward state (and the store it names). /metadata is
+# mounted read-only here and remounted read-write only when the state is
+# patched after the images have been written and verified.
+METADATA_MOUNT_OPTS=ro
+
 if [ -n "$FROM" ] && [ "$FROM_STORE" = 1 ]; then
 	fail 1 "--from and --from-store are mutually exclusive"
 fi
+if [ "$FROM_STORE" = 1 ] && [ "$NO_STORE" = 1 ]; then
+	fail 1 "--from-store and --no-store are mutually exclusive"
+fi
 
-# 1) Explicit --from. 2) --from-store. 3) custom overlay folder.
-# 4) Skyward's saved Android boot set (auto, unless --no-store). 5) bundled set.
+# 1) Explicit --from. 2) Explicit --from-store. 3) Custom overlay, based on
+# the auto-detected Skyward saved set when available and the bundled set
+# otherwise. 4) Auto-detected Skyward saved set. 5) Bundled set as a last
+# resort, only when Skyward has no saved Android set to lose.
 if [ -n "$FROM" ]; then
 	[ -d "$FROM" ] || fail 3 "Android image directory not found: $FROM"
-elif [ "$FROM_STORE" != 1 ] && [ -d "$CUSTOM_ANDROID_DIR" ] && {
-	[ -f "$CUSTOM_ANDROID_DIR/boot.img" ] || [ -f "$CUSTOM_ANDROID_DIR/init_boot.img" ] ||
-	[ -f "$CUSTOM_ANDROID_DIR/vendor_boot.img" ] || [ -f "$CUSTOM_ANDROID_DIR/dtbo.img" ];
-}; then
-	FROM=$(android_custom_merge "$CUSTOM_ANDROID_DIR") ||
+	FROM_SOURCE=explicit
+elif [ "$FROM_STORE" = 1 ]; then
+	if store_probe_and_extract "$TMPWORK/store-android"; then
+		FROM=$TMPWORK/store-android
+		FROM_SOURCE=store
+		STORE_SOURCE_USED=1
+		log "using the Android boot set Skyward saved in its store (entry ${STORE_ENTRY:-?})"
+	else
+		fail 3 "could not extract Skyward's saved Android boot set: ${STORE_PROBE_MSG:-Skyward state unavailable}"
+	fi
+elif android_custom_present; then
+	custom_base=
+	custom_base_kind=none
+	if [ -n "${SKYWARD_ANDROID_BASE_DIR:-}" ]; then
+		custom_base=$SKYWARD_ANDROID_BASE_DIR
+		custom_base_kind=explicit
+		[ -d "$custom_base" ] || fail 3 "SKYWARD_ANDROID_BASE_DIR is not a directory: $custom_base"
+	elif android_custom_has_required; then
+		log "custom Android set provides boot, init_boot and vendor_boot; no base images needed"
+	elif [ "$NO_STORE" = 1 ]; then
+		custom_base_kind=bundled
+		log "custom Android set base: Skyward store skipped (--no-store); using bundled images for missing files"
+	else
+		if store_probe_and_extract "$TMPWORK/store-android"; then
+			custom_base=$TMPWORK/store-android
+			custom_base_kind=store
+			STORE_SOURCE_USED=1
+			log "custom Android set base: Skyward saved Android boot set (entry ${STORE_ENTRY:-?})"
+		else
+			case $STORE_PROBE in
+				no-metadata | no-state | no-saved)
+					custom_base_kind=bundled
+					log "custom Android set base: no Skyward saved Android set (${STORE_PROBE_MSG}); using bundled stock images for missing files"
+					;;
+				*)
+					if [ "$ALLOW_BUNDLED" = 1 ]; then
+						custom_base_kind=bundled
+						warn "custom Android set base: Skyward saved set unavailable (${STORE_PROBE_MSG}); --allow-bundled given, using bundled stock images for missing files"
+					else
+						fail 3 "custom Android overlay $CUSTOM_ANDROID_DIR needs the remaining images, but Skyward's saved Android boot set could not be used: ${STORE_PROBE_MSG:-unknown error}; put all of boot.img/init_boot.img/vendor_boot.img in the custom folder, set SKYWARD_ANDROID_BASE_DIR, pass --allow-bundled, or --no-store"
+					fi
+					;;
+			esac
+		fi
+	fi
+	FROM=$(android_custom_merge "$CUSTOM_ANDROID_DIR" "$custom_base" "$custom_base_kind") ||
 		fail 3 "custom Android image folder $CUSTOM_ANDROID_DIR could not be merged"
+	FROM_SOURCE=custom
 else
-	store_attempt=0
-	if [ "$FROM_STORE" = 1 ]; then
-		store_attempt=1
-	elif [ "$NO_STORE" = 0 ] && [ -z "$DEV_DIR" ] && [ -z "$METADATA_DIR" ]; then
-		store_attempt=1
-	fi
-	if [ "$store_attempt" = 1 ]; then
-		if [ "$DRY_RUN" = 1 ]; then
-			METADATA_MOUNT_OPTS=ro
-		fi
-		if metadata_root && [ -f "$(metadata_state_path)" ]; then
-			store_state=$(metadata_state_path)
-			store_userdata=$USERDATA_OPT
-			if [ -z "$store_userdata" ]; then
-				if [ -n "${SKYWARD_USERDATA:-}" ]; then
-					store_userdata=$SKYWARD_USERDATA
-				elif [ -n "$DEV_DIR" ]; then
-					store_userdata=$DEV_DIR/userdata
+	if [ "$NO_STORE" = 1 ]; then
+		log "Skyward store detection skipped (--no-store)"
+		FROM_SOURCE=bundled
+	elif store_probe_and_extract "$TMPWORK/store-android"; then
+		FROM=$TMPWORK/store-android
+		FROM_SOURCE=store
+		STORE_SOURCE_USED=1
+		log "using the Android boot set Skyward saved in its store (entry ${STORE_ENTRY:-?})"
+	else
+		case $STORE_PROBE in
+			no-metadata | no-state | no-saved)
+				warn "no Skyward saved Android boot set found (${STORE_PROBE_MSG}); falling back to bundled stock Android images"
+				FROM_SOURCE=bundled
+				;;
+			*)
+				if [ "$ALLOW_BUNDLED" = 1 ]; then
+					warn "Skyward saved Android boot set unavailable (${STORE_PROBE_MSG}); --allow-bundled given, falling back to bundled stock Android images"
+					FROM_SOURCE=bundled
 				else
-					store_userdata=/dev/block/by-name/userdata
+					fail 3 "Skyward advertises a saved Android boot set but it could not be used: ${STORE_PROBE_MSG:-unknown error}; refusing to fall back to bundled stock images (use --from DIR, --from-store, --allow-bundled or --no-store)"
 				fi
-			fi
-			if [ ! -x "$SCRIPT_DIR/skyward-store-extract" ] && [ ! -x /usr/sbin/skyward-store-extract ]; then
-				if [ "$FROM_STORE" = 1 ]; then fail 3 "skyward-store-extract helper not found"; fi
-				warn "skyward-store-extract helper not found; using bundled Android images"
-			elif [ -n "$(toml_get_section "$store_state" saved entry)" ] && [ -n "$(toml_get_section "$store_state" store boot)" ]; then
-				if "$SCRIPT_DIR/skyward-store-extract" --state "$store_state" --userdata "$store_userdata" --out "$TMPWORK/store-android" >/dev/null 2>"$TMPWORK/store-extract.err"; then
-					FROM=$TMPWORK/store-android
-					log "using the Android boot set Skyward saved in its store"
-				elif [ "$FROM_STORE" = 1 ]; then
-					fail 3 "could not extract Skyward's saved Android boot set: $(cat "$TMPWORK/store-extract.err" 2>/dev/null)"
-				else
-					warn "Skyward store fetch failed; using bundled Android images: $(cat "$TMPWORK/store-extract.err" 2>/dev/null)"
-				fi
-			elif [ "$FROM_STORE" = 1 ]; then
-				fail 3 "Skyward state $store_state has no saved Android boot set"
-			fi
-		elif [ "$FROM_STORE" = 1 ]; then
-			fail 3 "cannot read Skyward state for --from-store${METADATA_ERROR:+: $METADATA_ERROR}"
-		fi
+				;;
+		esac
 	fi
-	if [ -z "$FROM" ]; then
-		FROM=$(android_image_dir_default) ||
-			fail 3 "no Android image directory found (checked custom, Skyward store, $ANDROID_IMAGE_DIR_INSTALLED and $SCRIPT_DIR/$ANDROID_IMAGE_DIR_LOCAL); pass --from DIR"
-		log "using Android image directory: $FROM"
-	fi
+fi
+
+if [ -z "$FROM" ]; then
+	FROM=$(android_image_dir_default) ||
+		fail 3 "no Android image directory found (checked custom, Skyward store, $ANDROID_IMAGE_DIR_INSTALLED and $SCRIPT_DIR/$ANDROID_IMAGE_DIR_LOCAL); pass --from DIR"
+fi
+if [ "$FROM_SOURCE" = bundled ]; then
+	log "using Android image directory: $FROM (bundled stock fallback)"
 fi
 FROM=$(CDPATH= cd -- "$FROM" && pwd) || fail 3 "cannot enter Android image directory: $FROM"
 log "Android image directory: $FROM"
@@ -394,11 +651,22 @@ case $FROM_MODE in
 	*[2367]) warn "image directory $FROM is world-writable (mode $FROM_MODE); only restore from a trusted, root-owned backup set" ;;
 esac
 
-for name in $BOOT_LABELS_ANDROID; do
+# A legacy Skyward store (pre-vendor_boot) saved only boot and init_boot:
+# the installed vendor_boot was never overwritten, so verify and leave it.
+LEAVE_VENDOR_BOOT=0
+REQUIRED_IMAGES=$BOOT_LABELS_ANDROID
+if [ "$STORE_SOURCE_USED" = 1 ] && [ "$STORE_LAYOUT" = legacy ] && [ ! -e "$FROM/vendor_boot.img" ]; then
+	LEAVE_VENDOR_BOOT=1
+	REQUIRED_IMAGES="boot init_boot"
+fi
+for name in $REQUIRED_IMAGES; do
 	[ -f "$FROM/$name.img" ] || fail 3 "missing required Android image: $FROM/$name.img"
 	[ -r "$FROM/$name.img" ] || fail 3 "cannot read Android image: $FROM/$name.img"
 done
-PARTS=$BOOT_LABELS_ANDROID
+PARTS=$REQUIRED_IMAGES
+if [ "$LEAVE_VENDOR_BOOT" = 1 ]; then
+	log "legacy Skyward store layout: no vendor_boot.img; the installed vendor_boot will be verified against the state and left untouched"
+fi
 if [ -e "$FROM/dtbo.img" ]; then
 	[ -f "$FROM/dtbo.img" ] && [ -r "$FROM/dtbo.img" ] ||
 		fail 3 "dtbo.img exists but is not a readable regular file: $FROM/dtbo.img"
@@ -409,6 +677,25 @@ fi
 
 # The bootloader must agree with itself about the active slot.
 resolve_slot
+
+# Legacy store: vendor_boot was not saved or rotated. The installed one must
+# still be the Android vendor_boot Skyward recorded when it installed the
+# second system; otherwise leaving it would mix images from different sets.
+if [ "$LEAVE_VENDOR_BOOT" = 1 ]; then
+	lvb_want=
+	if [ -n "$STORE_STATE" ] && [ -f "$STORE_STATE" ]; then
+		lvb_want=$(toml_get_section "$STORE_STATE" system vendor_boot)
+	fi
+	[ -n "$lvb_want" ] ||
+		fail 3 "Skyward's legacy store has no saved vendor_boot and $STORE_STATE has no [system].vendor_boot hash; cannot verify the installed vendor_boot (pass --from DIR or put vendor_boot.img in the custom folder)"
+	part_or_fail "vendor_boot$SLOT" "legacy Skyward store leaves vendor_boot untouched"
+	lvb_got=$(sha_of_part "$PART_PATH") || fail 3 "cannot hash vendor_boot$SLOT ($PART_PATH)"
+	[ -n "$lvb_got" ] || fail 3 "cannot hash vendor_boot$SLOT ($PART_PATH)"
+	if [ "$lvb_got" != "$lvb_want" ]; then
+		fail 3 "Skyward's legacy store has no saved vendor_boot, and vendor_boot$SLOT does not match the installed Android vendor_boot recorded in the state (state $lvb_want, partition $lvb_got); refusing to leave it untouched (pass --from DIR or put vendor_boot.img in the custom folder)"
+	fi
+	log "vendor_boot$SLOT matches the recorded installed Android vendor_boot (sha256 $lvb_want); leaving it untouched"
+fi
 
 # Stale BCB check / --clear-bcb target (read-only until after the writes).
 if [ "$CLEAR_BCB" = 1 ]; then
@@ -453,6 +740,22 @@ for name in $PARTS; do
 	case $src_size in '' | *[!0-9]*) fail 3 "cannot size image $img" ;; esac
 	case $part_size in '' | *[!0-9]*) fail 3 "cannot size partition $label ($target)" ;; esac
 	[ "$src_size" -gt 0 ] || fail 3 "image $img is empty"
+
+	# An image from Skyward's saved store is a whole-partition copy. If its
+	# hash is the saved one, refuse to pad it or accept a state/partition
+	# size mismatch: that means the state is stale or the partition changed.
+	if [ "$STORE_SOURCE_USED" = 1 ] && [ -n "$STORE_STATE" ] && [ -f "$STORE_STATE" ]; then
+		store_hash=$(toml_get_section "$STORE_STATE" saved "$name")
+		if [ -n "$store_hash" ] && [ "$store_hash" = "$expected" ]; then
+			store_size=$(toml_get_section "$STORE_STATE" store "$name")
+			if [ -n "$store_size" ] && [ "$store_size" != "$part_size" ]; then
+				fail 3 "Skyward state records the $name partition as $store_size bytes but $label is $part_size bytes; the saved store is stale for these partitions (pass --from DIR or --allow-bundled)"
+			fi
+			if [ "$src_size" != "$part_size" ]; then
+				fail 3 "Skyward's saved $name image is $src_size bytes but $label is $part_size bytes; Skyward saves whole partitions, so the saved set is stale; refusing to zero-pad or partially restore it (pass --from DIR or --allow-bundled)"
+			fi
+		fi
+	fi
 
 	padded=0
 	if [ "$src_size" -gt "$part_size" ]; then
@@ -538,7 +841,7 @@ if [ -n "$STATE_PATH" ]; then
 			log "plan: clear Skyward state in $STATE_PATH (system '$SYSTEM_ID'; occupied=${STATE_OCCUPIED:-none}, written=$STATE_WRITTEN, switching=$STATE_SWITCHING); keep [system], [saved], [store]"
 		fi
 		# Advisory: the saved Android boot set should be the set being restored.
-		for saved_name in boot init_boot; do
+		for saved_name in boot init_boot vendor_boot; do
 			saved_sum=$(toml_get_section "$STATE_PATH" saved "$saved_name")
 			if [ -n "$saved_sum" ] && [ -f "$TMPWORK/expected.$saved_name" ]; then
 				want_sum=$(cat "$TMPWORK/expected.$saved_name" 2>/dev/null)
@@ -701,7 +1004,11 @@ if [ "$CLEAR_BCB" = 1 ]; then
 	log "bootloader control block in $BCB_MISC cleared and verified"
 fi
 
-log "Android restore complete for slot $SLOT: boot, init_boot, vendor_boot$([ -f "$FROM/dtbo.img" ] && printf ', dtbo') read back and verified"
+if [ "$LEAVE_VENDOR_BOOT" = 1 ]; then
+	log "Android restore complete for slot $SLOT: boot, init_boot$([ -f "$FROM/dtbo.img" ] && printf ', dtbo') read back and verified; vendor_boot$SLOT verified and left untouched"
+else
+	log "Android restore complete for slot $SLOT: boot, init_boot, vendor_boot$([ -f "$FROM/dtbo.img" ] && printf ', dtbo') read back and verified"
+fi
 if [ "$state_warned" = 1 ]; then
 	log "note: Skyward state was not updated; the recovery UI may still show the other system occupying slot $SLOT until Skyward reconciles it"
 fi

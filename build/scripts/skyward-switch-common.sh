@@ -647,30 +647,49 @@ METADATA_ROOT=
 METADATA_OWN_MOUNT=0
 METADATA_ERROR=
 METADATA_MOUNTED_AT=
+# What the last metadata_root call found: a partition (or an explicit
+# override) and, when it could not be used, why. Callers that only treat
+# "no metadata partition on this device" as a fallback (skyward-to-android's
+# automatic store detection) can tell that apart from an unreadable state.
+METADATA_FOUND=0
+METADATA_FAILURE=none
+METADATA_DEVICE=
 
 metadata_root() {
 	METADATA_ERROR=
+	METADATA_FOUND=0
+	METADATA_FAILURE=none
+	METADATA_ROOT=
+	METADATA_DEVICE=
 	if [ -n "${METADATA_DIR:-}" ]; then
 		METADATA_ROOT=$METADATA_DIR
+		METADATA_FOUND=1
 		return 0
 	fi
 	if [ -n "${DEV_DIR:-}" ]; then
 		METADATA_ROOT=$DEV_DIR/metadata
+		METADATA_FOUND=1
 		return 0
 	fi
 	if grep -qs ' /metadata ' /proc/mounts; then
 		METADATA_ROOT=/metadata
+		METADATA_FOUND=1
 		return 0
 	fi
 	if [ "${METADATA_NO_MOUNT:-0}" = 1 ]; then
+		METADATA_FAILURE=no-mount
 		return 1
 	fi
 	mr_dev=$(resolve_part metadata) || {
+		METADATA_FAILURE=no-partition
 		METADATA_ERROR="no metadata partition found"
 		return 1
 	}
+	METADATA_FOUND=1
+	METADATA_DEVICE=$mr_dev
 	mr_point=${METADATA_MOUNTPOINT:-/metadata}
 	mkdir -p "$mr_point" 2>/dev/null || {
+		METADATA_FAILURE=mkdir
 		METADATA_ERROR="cannot create $mr_point"
 		return 1
 	}
@@ -680,6 +699,15 @@ metadata_root() {
 		METADATA_MOUNTED_AT=$mr_point
 		return 0
 	fi
+	# f2fs is what Skyward formats metadata with; if a device uses another
+	# filesystem, let mount probe it before giving up.
+	if mr_out2=$(mount -o "${METADATA_MOUNT_OPTS:-rw}" "$mr_dev" "$mr_point" 2>&1); then
+		METADATA_ROOT=$mr_point
+		METADATA_OWN_MOUNT=1
+		METADATA_MOUNTED_AT=$mr_point
+		return 0
+	fi
+	METADATA_FAILURE=mount
 	METADATA_ERROR=$mr_out
 	[ "$mr_point" = /metadata ] || rmdir "$mr_point" 2>/dev/null || true
 	return 1
