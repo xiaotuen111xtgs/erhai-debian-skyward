@@ -1,0 +1,9 @@
+=== 2026-12-25T07:58:58Z : olddefconfig
++ make -C /home/deepseekharness/debianforerhai/build/media/kernel/linux-sm8750 O=/home/deepseekharness/debianforerhai/build/media/kernel/out ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- CC=aarch64-linux-gnu-gcc LOCALVERSION=-ge87020348141-af979cf31 olddefconfig
+make: Entering directory '/home/deepseekharness/debianforerhai/build/media/kernel/linux-sm8750'
+make[1]: Entering directory '/home/deepseekharness/debianforerhai/build/media/kernel/out'
+#
+# configuration written to .config
+#
+make[1]: Leaving directory '/home/deepseekharness/debianforerhai/build/media/kernel/out'
+make: Leaving directory '/home/deepseekharness/debianforerhai/build/media/kernel/linux-sm8750'

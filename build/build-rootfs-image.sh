@@ -25,6 +25,14 @@ grep -q '^ID=debian' "$ROOTFS/etc/os-release" || { echo "not a Debian rootfs" >&
 echo "== applying overlay =="
 "$OVERLAY/install-overlay.sh" --root "$ROOTFS"
 
+echo "== refreshing module dependency metadata =="
+if command -v depmod >/dev/null 2>&1; then
+	for md in "$ROOTFS"/usr/lib/modules/*/; do
+		[ -d "$md" ] || continue
+		depmod -b "$ROOTFS" "$(basename "$md")" 2>/dev/null || echo "WARN: depmod failed for $md" >&2
+	done
+fi
+
 echo "== installing switch scripts =="
 install -m 0755 "$SCRIPTS/skyward-to-android" "$ROOTFS/usr/sbin/skyward-to-android"
 install -m 0755 "$SCRIPTS/skyward-to-android-via-recovery" "$ROOTFS/usr/sbin/skyward-to-android-via-recovery"
@@ -36,7 +44,7 @@ install -m 0755 "$SCRIPTS/erhai-gpu-diag" "$ROOTFS/usr/sbin/erhai-gpu-diag"
 install -m 0755 "$SCRIPTS/erhai-bt-diag" "$ROOTFS/usr/sbin/erhai-bt-diag"
 install -m 0755 "$SCRIPTS/erhai-hw-diag" "$ROOTFS/usr/sbin/erhai-hw-diag"
 install -m 0755 "$SCRIPTS/erhai-compat-report" "$ROOTFS/usr/sbin/erhai-compat-report"
-for extra in erhai-camera-diag erhai-flashlight-diag erhai-media-diag erhai-torch-state; do
+for extra in erhai-camera-diag erhai-flashlight-diag erhai-media-diag erhai-media-av1 erhai-torch-state; do
 	[ -f "$SCRIPTS/$extra" ] && install -m 0755 "$SCRIPTS/$extra" "$ROOTFS/usr/sbin/$extra"
 done
 install -d -m 0755 "$ROOTFS/usr/share/erhai-dualboot/compat"

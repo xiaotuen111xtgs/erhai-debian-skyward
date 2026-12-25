@@ -1,0 +1,60 @@
+=== 2026-12-25T08:00:33Z : build qcom-iris.ko
++ make -C /home/deepseekharness/debianforerhai/build/media/kernel/linux-sm8750 O=/home/deepseekharness/debianforerhai/build/media/kernel/out M=drivers/media/platform/qcom/iris ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- CC=aarch64-linux-gnu-gcc LOCALVERSION=-ge87020348141-af979cf31 -j12 modules
+make: Entering directory '/home/deepseekharness/debianforerhai/build/media/kernel/linux-sm8750'
+make[1]: Entering directory '/home/deepseekharness/debianforerhai/build/media/kernel/linux-sm8750/drivers/media/platform/qcom/iris'
+  CC [M]  iris_buffer.o
+  CC [M]  iris_common.o
+  CC [M]  iris_core.o
+  CC [M]  iris_ctrls.o
+  CC [M]  iris_firmware.o
+  CC [M]  iris_hfi_common.o
+  CC [M]  iris_hfi_gen1.o
+  CC [M]  iris_hfi_gen1_command.o
+  CC [M]  iris_hfi_gen1_response.o
+  CC [M]  iris_hfi_gen2.o
+  CC [M]  iris_hfi_gen2_command.o
+  CC [M]  iris_hfi_gen2_packet.o
+  CC [M]  iris_hfi_gen2_response.o
+  CC [M]  iris_hfi_queue.o
+  CC [M]  iris_platform_vpu2.o
+  CC [M]  iris_platform_vpu3x.o
+  CC [M]  iris_platform_vpu_ar50lt.o
+  CC [M]  iris_power.o
+  CC [M]  iris_probe.o
+  CC [M]  iris_resources.o
+  CC [M]  iris_state.o
+  CC [M]  iris_utils.o
+  CC [M]  iris_vidc.o
+  CC [M]  iris_vb2.o
+  CC [M]  iris_vdec.o
+  CC [M]  iris_venc.o
+  CC [M]  iris_vpu2.o
+  CC [M]  iris_vpu3x.o
+  CC [M]  iris_vpu4x.o
+  CC [M]  iris_vpu_ar50lt.o
+  CC [M]  iris_vpu_buffer.o
+  CC [M]  iris_vpu_common.o
+  LD [M]  qcom-iris.o
+  MODPOST Module.symvers
+WARNING: /home/deepseekharness/debianforerhai/build/media/kernel/out/Module.symvers is missing.
+         Modules may not have dependencies or modversions.
+         You may get many unresolved symbol errors.
+         You can set KBUILD_MODPOST_WARN=1 to turn errors into warning
+         if you want to proceed at your own risk.
+ERROR: modpost: qcom-iris.ko: symbol 'v4l2_m2m_init' undefined!
+ERROR: modpost: qcom-iris.ko: symbol 'vb2_queue_init' undefined!
+ERROR: modpost: qcom-iris.ko: symbol 'v4l2_fh_exit' undefined!
+ERROR: modpost: qcom-iris.ko: symbol 'v4l2_m2m_job_finish' undefined!
+ERROR: modpost: qcom-iris.ko: symbol 'devm_platform_ioremap_resource' undefined!
+ERROR: modpost: qcom-iris.ko: symbol 'video_ioctl2' undefined!
+ERROR: modpost: qcom-iris.ko: symbol 'release_firmware' undefined!
+ERROR: modpost: qcom-iris.ko: symbol 'qcom_pas_shutdown' undefined!
+ERROR: modpost: qcom-iris.ko: symbol 'devm_request_threaded_irq' undefined!
+ERROR: modpost: qcom-iris.ko: symbol 'wait_for_completion_timeout' undefined!
+WARNING: modpost: suppressed 139 unresolved symbol warnings because there were too many)
+make[3]: *** [/home/deepseekharness/debianforerhai/build/media/kernel/linux-sm8750/scripts/Makefile.modpost:147: Module.symvers] Error 1
+make[2]: *** [/home/deepseekharness/debianforerhai/build/media/kernel/linux-sm8750/Makefile:2194: modpost] Error 2
+make[1]: *** [/home/deepseekharness/debianforerhai/build/media/kernel/linux-sm8750/Makefile:248: __sub-make] Error 2
+make[1]: Leaving directory '/home/deepseekharness/debianforerhai/build/media/kernel/linux-sm8750/drivers/media/platform/qcom/iris'
+make: *** [Makefile:248: __sub-make] Error 2
+make: Leaving directory '/home/deepseekharness/debianforerhai/build/media/kernel/linux-sm8750'
