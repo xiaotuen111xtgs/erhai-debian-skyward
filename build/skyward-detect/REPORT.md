@@ -474,3 +474,22 @@ grep -H '^PARTNAME=userdata$' /sys/class/block/*/uevent 2>/dev/null
   `--check`/JSON mode to `skyward-store-extract`; support a Skyward backup on
   mounted USB as an explicit `--from-backup`; leave installed dtbo untouched in
   bundled-based custom overlays.
+
+## 12. 1.1.2 stale-recovery state fix (2026-12-25)
+
+Field report: after switching back to Android, Android boots, but rebooting
+straight into Skyward recovery still names **Debian** as the system that
+starts. Root cause in the restore path: Skyward recovery's `overview` uses
+`state.occupied.is_some()` for `other_starts`; 1.1.1 mounted `/metadata`
+read-only for preflight and only best-effort remounted rw before patching the
+state. If the remount or state replace failed, the script warned and rebooted
+anyway, leaving `occupied = "_b"` behind. The user's dry-run shows a patchable
+state, misc BCB empty, so the state step is where the inconsistency arises.
+
+1.1.2: actual restores mount `/metadata` rw from the start (dry-run stays ro);
+`metadata_ensure_rw` verifies remounts with a f2fs + unmount/remount fallback;
+a failed patchable-state clear stops with exit 6 before rebooting;
+`--allow-stale-state` restores boot-anyway. `test-skyward-to-android.sh` now
+covers exit 6 and the override (238 checks). Other state cases (id mismatch,
+missing id, no metadata) remain non-fatal warnings. See
+`docs/SKYWARD-IMAGES.md` for the verification commands.

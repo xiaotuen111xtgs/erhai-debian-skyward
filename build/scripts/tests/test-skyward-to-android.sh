@@ -9,8 +9,9 @@
 # What this covers: slot detection and refusal paths, SHA256SUMS preflight,
 # default --force zero padding / --no-force exact-size enforcement, whole-partition writes and
 # SHA-256 read-back, Skyward state patching (matching/missing/different ids,
-# preservation of new keys and comments, non-fatal failures), idempotence,
-# --dry-run, --no-reboot, reboot-command override, and --clear-bcb.
+# preservation of new keys and comments, strict failure by default with
+# --allow-stale-state override), idempotence, --dry-run, --no-reboot,
+# reboot-command override, and --clear-bcb.
 #
 # What it does NOT cover: UFS/block-device behaviour, the real bootloader,
 # AVB footers, or whether the tablet boots. Those are device experiments.
@@ -519,7 +520,9 @@ out_contains "switching-only state: plan notes switching" "switching=yes"
 file_not_contains "switching-only state: [switching] removed" "$dev/$state_rel" "[switching]"
 file_contains "switching-only state: [saved] preserved" "$dev/$state_rel" '[saved]'
 
-# A state patch failure is non-fatal: images are restored, a warning is logged.
+# A state patch failure stops before rebooting (exit 6, 1.1.2): the images are
+# restored and verified, but recovery would otherwise keep showing the other
+# system. --allow-stale-state restores the old boot-anyway behaviour.
 if [ "$(id -u)" != 0 ]; then
 	dev=$work/dev-state-readonly
 	make_dev "$dev" _a
@@ -528,13 +531,21 @@ if [ "$(id -u)" != 0 ]; then
 	state_before=$(sum "$dev/$state_rel")
 	chmod 555 "$dev/metadata/skyward"
 	run_on "$dev" --no-reboot
-	chmod 755 "$dev/metadata/skyward"
-	check_rc "state patch failure: restore still succeeds" 0
+	check_rc "state patch failure: stops before reboot" 6
 	out_contains "state patch failure: warns" "could not replace Skyward state"
-	out_contains "state patch failure: notes state not updated" "Skyward state was not updated"
+	out_contains "state patch failure: says state was not cleared" "the Android boot set is restored and verified"
+	out_contains "state patch failure: does not reboot" "not rebooting"
+	check_no_host_calls "state patch failure: no reboot attempted"
 	check "state patch failure: state untouched" "$(sum "$dev/$state_rel")" "$state_before"
 	check "state patch failure: partitions restored" "$(sum "$dev/boot_a")" "$backup_boot"
 	check "state patch failure: no temp file left" "$(ls "$dev/metadata/skyward" | tr '\n' ' ')" "systems.toml "
+	# The opt-in escape hatch boots anyway and still warns.
+	run_on "$dev" --allow-stale-state --no-reboot
+	check_rc "--allow-stale-state: succeeds" 0
+	out_contains "--allow-stale-state: warns" "could not replace Skyward state"
+	out_contains "--allow-stale-state: notes state not updated" "Skyward state was not updated"
+	check "state patch failure with --allow-stale-state: state untouched" "$(sum "$dev/$state_rel")" "$state_before"
+	chmod 755 "$dev/metadata/skyward"
 else
 	ok "state patch failure: skipped (running as root, cannot make directory unwritable)"
 fi

@@ -144,19 +144,25 @@ What it does, in order:
    SHA-256. The script stops without rebooting if a read-back differs. A
    partition that already has the expected digest is skipped, so re-running is
    idempotent.
-6. **Skyward state.** Preflight (including auto-detection) mounts `/metadata`
-   read-only when it is not mounted (`--metadata-dir` overrides for tests) and
-   remounts it read-write only when the state is patched after the images are
-   verified. If `systems.toml` exists and its `[system].id` is `debian`
+6. **Skyward state.** `--dry-run` mounts `/metadata` read-only; a real restore
+   mounts it **read-write from the start** (1.1.2), so clearing the state after
+   the images are verified does not depend on a ro→rw remount. For a
+   `/metadata` that was already mounted read-only, `metadata_ensure_rw`
+   remounts it and verifies the result (`mount -o remount,rw`, `-t f2fs`, then
+   an unmount/remount fallback for the script's own mount). If `systems.toml` exists and its `[system].id` is `debian`
    (`--system-id` overrides), top-level `occupied`, `[written]` and
    `[switching]` are removed while `[system]` (including the vendor_boot
    extension keys), `[saved]`, `[store]` and everything else are preserved
    byte-for-byte. The edit is written to a temporary file, synced and renamed
    over the original; mode/ownership are preserved. If the id is missing or
-   different, or the state is already clear, it is left untouched. Once an
-   image source is chosen (e.g. `--from`), patch failures (missing/unmountable
-   metadata, read-only directory, sanity check) are **non-fatal warnings**:
-   images are still restored and the reboot proceeds. `--no-state` skips the
+   different, or the state is already clear, it is left untouched. If a
+   **patchable** state cannot be cleared (remount/write/replace/sanity
+   failure), the script **stops before rebooting with exit 6** (1.1.2): the
+   images are verified in the slot, but Skyward recovery would otherwise keep
+   showing the other system as the one that starts. `--allow-stale-state`
+   restores the old boot-anyway behaviour with a warning. Cases where the
+   state is intentionally not patchable (`--system-id` mismatch, no
+   `[system].id`, no metadata) remain non-fatal warnings. `--no-state` skips the
    state patch (auto-detection may still read the state read-only; use
    `--no-store` too to avoid that); `--dry-run` never mounts rw and never
    writes.
@@ -181,6 +187,7 @@ Options:
 | `--no-force` | require exact partition sizes; refuse shorter images |
 | `--no-state` | do not patch Skyward state (auto-detection may still read it read-only) |
 | `--system-id ID` | expected `[system].id` before patching (default `debian`; env `SKYWARD_SYSTEM_ID`) |
+| `--allow-stale-state` | boot even if a patchable Skyward state could not be cleared (default: stop with exit 6, no reboot) |
 | `--clear-bcb` | clear the first 2048 bytes of misc before rebooting |
 | `--no-reboot` | restore/verify/state but do not reboot |
 | `--dry-run` | validate and print the plan; write nothing |
@@ -192,7 +199,9 @@ Options:
 Exit codes: `0` success (including requested `--no-reboot`/`--dry-run`);
 `1` usage/setup; `2` active slot ambiguous or conflicting; `3` preflight refused
 (nothing written); `4` write/read-back/BCB operation failed (do not reboot);
-`5` images restored and verified but the reboot command failed.
+`5` images restored and verified but the reboot command failed;
+`6` images restored and verified but a patchable Skyward state could not be
+cleared — nothing was rebooted (use `--allow-stale-state` to boot anyway).
 
 Logging: progress on stdout, warnings/errors on stderr, timestamped lines
 also appended to the log file when one is enabled. With `--dev-dir` no log
@@ -389,13 +398,15 @@ and preserves comments, spacing and the new vendor_boot keys by editing the
 TOML text instead of reserialising it. If the state belongs to a different
 system, has no `[system].id`, or is already clear, it is left untouched.
 
-If the state cannot be patched (metadata partition missing, f2fs not
-available, mount or write failure, id mismatch), the restore still completes
-and reboots with a warning. `skyward-status` will then show the contradiction
-(e.g. `STALE — state says the other system occupies slot _a, but ... match
-the Android backup set`); re-run `skyward-to-android` when `/metadata` is
-writable, or let Skyward reconcile it from recovery. Do not hand-edit
-metadata unless you know Skyward's state format for the installed build.
+If a patchable state cannot be cleared (mount, write or sanity failure), the
+images stay restored and verified but the script stops with **exit 6** and
+does **not** reboot (1.1.2), so recovery cannot keep showing the stale
+"other system starts" view. Fix `/metadata` access and re-run; or pass
+`--allow-stale-state` to boot Android anyway. `skyward-status` reports the
+contradiction (e.g. `STALE — state says the other system occupies slot _a,
+but ... match the Android backup set`). The stale-state field report and
+verification steps are in `docs/SKYWARD-IMAGES.md`; do not hand-edit metadata
+unless you know Skyward's state format for the installed build.
 
 The BCB/recovery path does not patch state from Debian: Skyward performs the
 switch and updates state itself. If a BCB attempt fails to reach recovery,
@@ -426,10 +437,12 @@ switch and updates state itself. If a BCB attempt fails to reach recovery,
   with `skyward-status`. While Debian occupies the slot, recovery mode runs
   the mainline kernel and may not come up; that is why the direct restore
   exists.
-* **Stale Skyward state**: `skyward-status` reports `STALE`; run
-  `skyward-to-android` again when `/metadata` is mountable, or clear
-  `occupied`/`written`/`switching` with that script. A pending BCB command
-  is reported by `skyward-status` and by `skyward-to-android`; clear it with
+* **Stale Skyward state** (recovery still says Debian while Android boots):
+  `/metadata` was read-only or the state patch failed; 1.1.2 mounts rw from
+  the start and stops at exit 6 instead of rebooting stale. `skyward-status`
+  reports `STALE`; run `skyward-to-android` again when `/metadata` is
+  mountable. Boot-to-anyway is `--allow-stale-state`. A pending BCB command is
+  reported by `skyward-status` and by `skyward-to-android`; clear it with
   `skyward-to-android --clear-bcb` (zeroes the whole 2048-byte BCB) or let
   Skyward consume it.
 * **Returning to Debian** is not done by these Debian scripts: Debian's boot

@@ -434,3 +434,36 @@ compare decoded frames (`framemd5`) to software.
   * `patches/0002-media-iris-send-stream-poc-type.patch`
   * `patches/0003-media-iris-stop-av1-tier-overwriting-hevc-tier.patch`
   * `evidence/forky-media-packages.txt`
+
+## 10. 1.1.2 field results (2026-12-25, after 1.1.1 install)
+
+Device log `skyward and hw accle log.txt` (user `lai92`, erhai 7.4-rc2-erhai):
+
+* `erhai-media-diag --av1-qualify`: **26/26 AV1 cases passed** (FFmpeg and
+  GStreamer; 720p/1080p/4K 8/10-bit; lookahead/hidden-reference; tiles;
+  lossless; still; superres; motion). The probe's own matrix lines were wrong
+  in 1.1.1: `V4L2: decoder=none` because the card is `qcom-iris-decoder`
+  (lowercase; the probe matched `*Decoder*`), `VA profiles: none` because
+  `vainfo` was run without `LIBVA_DRIVER_NAME=qcom`, and `vaav1dec` was absent
+  because `GST_VA_ALL_DRIVERS=1` was not in that shell (environment.d not
+  applied to it). The qualification path set both env vars and passed.
+* `qcom-va-driver-tests` (LIBVA_DRIVER_NAME=qcom): **24 passed, 1 failed**.
+  Passed: decoder/main10, decoder/av1, all encoder (api/async/FFmpeg/GPU
+  export/coherent), VPP (overlay/tonemap/scaling). Failed:
+  `decoder/error-recovery` — a deliberately truncated HEVC stream hits
+  `sync timeout token=46 pending=1 capture=32 queued=21 retained=11` and
+  `surface sync timeout (VA status 0x26)`; test warns "kernel patch may be
+  missing". Normal playback is unaffected (AV1/HEVC/VP9/H264 tests pass).
+  The pinned kernel e870203 already carries qcom's decode-order, 64-buffer
+  capture pool, encoder-deblock and error-timestamp changes; 1.1.1 adds
+  NOSHOW recycling + POC + AV1-tier. No further patch is required for normal
+  decode/encode; error-recovery on truncated streams remains a known limit.
+* Browser playback: user reports hardware acceleration works. mpv: user
+  reports no hardware acceleration. qcom-va-driver's README lists mpv among
+  tested players; mpv disables hwdec by default. 1.1.2 fixes the probe, sets
+  LIBVA_DRIVER_NAME=qcom in /etc/environment + profile.d + environment.d, and
+  ships /etc/mpv/mpv.conf (`hwdec=auto-safe`).
+* `sudo skyward-to-android --dry-run`: state is patchable
+  (`system 'debian'; occupied=_b, written=yes, switching=no`), misc BCB empty,
+  images from saved store entry 0. See `build/skyward-detect/REPORT.md` and
+  `docs/SKYWARD-IMAGES.md` for the 1.1.2 state-clear fix.

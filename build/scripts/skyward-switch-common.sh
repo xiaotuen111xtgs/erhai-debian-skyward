@@ -718,15 +718,39 @@ metadata_state_path() {
 	printf '%s/skyward/systems.toml\n' "$METADATA_ROOT"
 }
 
-# Best-effort remount of an already mounted /metadata read-write, for the
-# direct restore. Ignored for tests and explicit --metadata-dir.
+# Ensure an already mounted /metadata is read-write for the direct restore.
+# 1.1.2: the actual restore mounts /metadata rw from the start; this also
+# covers a /metadata that was already mounted read-only (e.g. by the user or
+# fstab). Returns non-zero if it is still read-only, so the caller can stop
+# instead of silently leaving Skyward's "other system starts" state behind.
+# Ignored for tests and explicit --metadata-dir/--dev-dir.
 metadata_ensure_rw() {
 	[ -z "${DEV_DIR:-}" ] && [ -z "${METADATA_DIR:-}" ] || return 0
 	[ "$METADATA_ROOT" = /metadata ] || return 0
 	mr_opts=$(awk '$2 == "/metadata" { print $4; exit }' /proc/mounts 2>/dev/null)
 	case ",$mr_opts," in
-		*,ro,*) mount -o remount,rw /metadata 2>/dev/null || true ;;
+		*,ro,*) ;;
+		*) return 0 ;;
 	esac
+	if mount -o remount,rw /metadata 2>/dev/null; then
+		mr_opts=$(awk '$2 == "/metadata" { print $4; exit }' /proc/mounts 2>/dev/null)
+		case ",$mr_opts," in *,ro,*) ;; *) return 0 ;; esac
+	fi
+	if mount -t f2fs -o remount,rw /metadata 2>/dev/null; then
+		mr_opts=$(awk '$2 == "/metadata" { print $4; exit }' /proc/mounts 2>/dev/null)
+		case ",$mr_opts," in *,ro,*) ;; *) return 0 ;; esac
+	fi
+	# Last resort for a mount this script owns: unmount and mount rw anew.
+	if [ "${METADATA_OWN_MOUNT:-0}" = 1 ] && [ -n "${METADATA_DEVICE:-}" ]; then
+		umount /metadata 2>/dev/null || return 1
+		if mount -t f2fs -o rw "$METADATA_DEVICE" /metadata 2>/dev/null ||
+		   mount -o rw "$METADATA_DEVICE" /metadata 2>/dev/null; then
+			METADATA_OWN_MOUNT=1
+			METADATA_MOUNTED_AT=/metadata
+			return 0
+		fi
+	fi
+	return 1
 }
 
 metadata_cleanup() {
