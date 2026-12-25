@@ -51,13 +51,15 @@ Details: [docs/UPDATE-PACKS.md](docs/UPDATE-PACKS.md).
 
 ## Quick start (fresh 1.1.x install)
 
-1. **Read [docs/FLASHING.md](docs/FLASHING.md)** and back up Android.
+1. **Read [docs/FLASHING.md](docs/FLASHING.md)** and back up your Android boot set — especially **`boot.img`, `init_boot.img`, `dtbo.img`, and `vendor_boot.img`** so you can reboot back to Android.
 2. Flash the Skyward recovery: `fastboot flash recovery skyward_erhai_los24_vendor.img; fastboot reboot recovery`.
 3. Skyward → Install → `debian14-forky-skyward-erhai-<ver>.zip` → 16 GB+ area → **Dual boot → Debian 14 (forky)**.
 4. Login `erhai` / `erhai`; check `cat /etc/os-release` (`forky`), `erhai-update-pack-info`, `sudo erhai-hw-diag`.
-5. Return to Android: `sudo skyward-to-android` (1.1.1 auto-detects the saved Skyward store; `--dry-run` shows the source). Default zero-pads shorter images; `--no-force` exact.
-6. Sensor import if needed: `sudo erhai-import-sensors-from-persist && sudo reboot`.
-7. Camera/flashlight logs (1.1.1): `sudo erhai-camera-diag --target all --launch snapshot`.
+5. Keep your backup available in Debian (e.g. copy the four backup images to `/usr/share/erhai-dualboot/android-custom/`). 1.1.1 auto-detects the Android boot set Skyward saved in its userdata store; `--dry-run` shows the source, and the custom folder/`--from`/`--allow-bundled` remain explicit overrides.
+6. Return to Android: `sudo skyward-to-android` (default zero-pads shorter images; `--no-force` exact). Custom kernels can be preserved via Skyward's saved store or `/usr/share/erhai-dualboot/android-custom/` — see [docs/CUSTOM-ANDROID.md](docs/CUSTOM-ANDROID.md).
+7. Sensor import if needed: `sudo erhai-import-sensors-from-persist && sudo reboot`.
+8. Camera/flashlight logs (1.1.1): `sudo erhai-camera-diag --target all --launch snapshot`.
+9. If Debian does not boot, recover with fastboot; see [docs/RECOVERY.md](docs/RECOVERY.md).
 
 ## Documentation
 
