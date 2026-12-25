@@ -19,6 +19,7 @@ for t in \
 	test-skyward-backup-android.sh \
 	test-skyward-status.sh \
 	test-skyward-store-extract.sh \
+	test-skyward-auto-detect.sh \
 	test-backup-set.sh \
 	test-real-images.sh \
 	test-erhai-compat-report.sh; do

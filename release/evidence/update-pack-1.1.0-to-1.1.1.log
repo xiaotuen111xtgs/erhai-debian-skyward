@@ -1,0 +1,13 @@
+=== 1.1.0->1.1.1 pack: sha + dry-run + offline overlay install + module checks ===
+./payload/root/usr/share/erhai-dualboot/compat/matrix.json: OK
+./usr/share/gnome-shell/extensions/kimpanel@kde.org/lib.js
+[erhai-update] offline root: skipping systemd/post hooks
+[erhai-update] done. Reboot recommended. Check: erhai-update-pack-info; sudo erhai-hw-diag
+[erhai-update] offline root: skipping extra package install
+[erhai-update] installing forky overlay delta into /tmp/pack111/root
+[erhai-update] offline root: skipping systemd/post hooks
+[erhai-update] done. Reboot recommended. Check: erhai-update-pack-info; sudo erhai-hw-diag
+88f1ec551c58a71c6d7b1d42c3e35943371fd96dba4a1356b9c84b8389cc73c3  /tmp/pack111/root/usr/lib/modules/7.4.0-rc2-erhai-dev-ge87020348141-af979cf31/kernel/drivers/media/platform/qcom/iris/qcom-iris.ko
+88f1ec551c58a71c6d7b1d42c3e35943371fd96dba4a1356b9c84b8389cc73c3  /tmp/pack111/root/usr/share/erhai-media/qcom-iris-av1.ko
+1fe8bec87f1b2791aa96e833e09e590c1a716ff4ef2319284dc4da469de42d8e  /tmp/pack111/root/usr/share/erhai-media/qcom-iris-stock.ko
+4

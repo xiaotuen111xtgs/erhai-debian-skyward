@@ -1,0 +1,16 @@
+=== 1.0.0->1.1.0 pack: sha + scripts-only + convert-only + dry-run ===
+./payload/root/usr/share/doc/erhai-update-pack/pack-info.env: OK
+./payload/root/usr/share/erhai-dualboot/compat/matrix.json: OK
+[erhai-update] installing scripts/tools/docs into /tmp/pack100/root
+[erhai-update] offline root: skipping systemd/post hooks
+[erhai-update] done. Reboot recommended. Check: erhai-update-pack-info; sudo erhai-hw-diag
+[erhai-dist-upgrade] free space: 11 GiB; OS: Debian GNU/Linux 13 (trixie)
+[erhai-dist-upgrade] backing up apt state to /tmp/pack100/root/var/backups/erhai-update-1.0.0-to-1.1.0-20261225-161248
+[erhai-dist-upgrade] removing trixie pins/backports and writing standard forky suites
+[erhai-dist-upgrade] convert-only: apt sources/pins converted under /tmp/pack100/root (backup: /tmp/pack100/root/var/backups/erhai-update-1.0.0-to-1.1.0-20261225-161248); no packages changed
+[erhai-update] in-place Debian 13 (trixie) -> forky upgrade requested
+[erhai-update] dry-run: would back up apt state, write forky sources, remove pins, run apt-get full-upgrade, install overlay+scripts
+[erhai-update]   current OS: debian 13 (trixie)
+[erhai-update]   free space: 17.8 GiB
+[erhai-update] installing scripts/tools/docs into /tmp/pack100/root
+./

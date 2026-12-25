@@ -1,5 +1,3 @@
-> **1.1.x / Debian forky:** these scripts are version-agnostic; Debian 13 backports are in OBSOLETE/. 1.1.1 adds Skyward store auto-detection, camera/flashlight log receivers and media diagnostics.
-
 # Debian ↔ Android switching on erhai with Skyward
 
 Switch scripts for the OnePlus Pad 2 Pro (erhai, OPD2413) running a Skyward
@@ -11,6 +9,13 @@ Skyward on erhai rotates the active slot's **boot, init_boot and vendor_boot**
 Android restore set in `android-backup/` therefore carries `boot.img`,
 `init_boot.img`, `vendor_boot.img` and `dtbo.img`; `dtbo` is optional in the
 image directory and is written when present.
+
+By default `skyward-to-android` **auto-detects the Android boot set Skyward
+saved in its userdata store** when switching to Debian (`[saved]`/`[store]`
+in `/metadata/skyward/systems.toml`), extracts it from the raw userdata area
+and verifies it against the saved SHA-256 hashes. `android-backup/` is the
+bundled last-resort stock set, used only when Skyward has no saved set (or
+explicitly with `--no-store`/`--allow-bundled`/`--from`).
 
 From Debian the active slot runs the mainline kernel. erhai's recovery mode
 boots the active slot's kernel with the recovery ramdisk, so Skyward recovery
@@ -27,6 +32,7 @@ refresh the Android restore set.
 | Path | Runs on | Purpose |
 | --- | --- | --- |
 | `skyward-to-android` | Debian (root) | **Primary** Debian → Android: restore boot/init_boot/vendor_boot/dtbo to the active slot, verify, patch Skyward state, reboot |
+| `skyward-store-extract` | Debian (root, Python 3) | Read Skyward's saved Android boot set from the `[saved]`/`[store]` userdata extents, verify the AREA header/id/size and saved SHA-256, write a `--from` directory |
 | `skyward-to-android-via-recovery` | Debian (root) | Alternative: write `boot-recovery` + `--switch_system=installed` to misc and reboot into Skyward recovery |
 | `skyward-status` | Debian (root for real partitions) | Read-only report: active slot, partition hashes/markers, Skyward state, backup set, misc BCB |
 | `skyward-request-debian` | Android (adb root / KernelSU) | Android helper: write `boot-recovery` + `--switch_system=debian` (or `--id ID`) to misc and reboot into recovery |
@@ -48,6 +54,7 @@ The rootfs/zip packaging installs everything from `build/scripts/` as:
 /usr/sbin/skyward-to-android                 0755
 /usr/sbin/skyward-to-android-via-recovery    0755
 /usr/sbin/skyward-status                     0755
+/usr/sbin/skyward-store-extract              0755   Python 3 helper
 /usr/sbin/skyward-request-debian             0755   Android-side helper
 /usr/sbin/skyward-backup-android             0755   Android-side helper
 /usr/sbin/skyward-switch-common.sh           0644
@@ -105,18 +112,31 @@ What it does, in order:
    agree; two active slots, malformed values, or any disagreement is refused
    with exit code 2. A `--dev-dir` fixture uses `DIR/slot`, `DIR/cmdline`,
    `DIR/bootconfig` and `DIR/boot_*.flags`.
-2. **Image set.** Uses `--from DIR`, else
-   `/usr/share/erhai-dualboot/android`, else `android-backup/` next to the
-   script. Requires `boot.img`, `init_boot.img`, `vendor_boot.img`;
-   `dtbo.img` is written when present. If `SHA256SUMS` is present, every image
-   written must be listed there and match it (exit 3 otherwise). Without a
-   manifest the image files themselves are the only reference and a warning is
-   logged.
-3. **Partition sizes.** Each image must be exactly its partition's size by
-   default (whole-partition write, including the AVB footer at the tail). An
-   image larger than its partition is always refused. `--force` allows a
-   smaller image by zero-padding it up to the whole partition; the read-back is
-   verified against the padded digest.
+2. **Image set (auto-detected by default).** Uses `--from DIR` if given, else
+   `--from-store`, else `/usr/share/erhai-dualboot/android-custom/` over a base
+   that is the Skyward saved set when available (else bundled). With no custom
+   overlay it uses the **Skyward saved Android set** from the `[saved]`/`[store]`
+   userdata area, verified by `skyward-store-extract`. The bundled set
+   (`/usr/share/erhai-dualboot/android`, else `android-backup/` next to the
+   script) is used only when Skyward has no saved set (no metadata partition,
+   no state, or no `[saved]`), or explicitly with `--no-store`, `--from` or
+   `--allow-bundled`. If Skyward advertises a saved set that cannot be read or
+   verified, the run is refused (exit 3) unless `--allow-bundled`/`--no-store`/
+   `--from` is given; a stock set never silently replaces the installed one.
+   Requires `boot.img`, `init_boot.img`, `vendor_boot.img` (a legacy Skyward
+   store without saved `vendor_boot` is verified and the installed
+   `vendor_boot` is left untouched); `dtbo.img` is written when present. If
+   `SHA256SUMS` is present, every image written must be listed there and match
+   it (exit 3 otherwise). Without a manifest the image files themselves are
+   the only reference and a warning is logged. Store-backed images must be
+   whole-partition copies; they are never zero-padded.
+3. **Partition sizes.** An image larger than its partition is always refused.
+   By default (`--force`) a shorter image is zero-padded up to the whole
+   partition and the read-back is verified against the padded digest;
+   `--no-force` requires exact partition sizes. Images from Skyward's saved
+   store are whole-partition copies and must already equal the partition; a
+   shorter store image or a `[store]` size that disagrees with the partition is
+   refused as stale instead of padded.
 4. **Preflight.** All partitions, sizes and digests are checked before
    anything is written. A preflight refusal writes nothing.
 5. **Write and verify.** Each image is written to `<name><slot>` with `dd`
@@ -124,19 +144,22 @@ What it does, in order:
    SHA-256. The script stops without rebooting if a read-back differs. A
    partition that already has the expected digest is skipped, so re-running is
    idempotent.
-6. **Skyward state.** If `/metadata` is not mounted it is mounted from the
-   `metadata` partition as f2fs rw (or `--metadata-dir` is used, e.g. in
-   tests). If `systems.toml` exists and its `[system].id` is `debian`
+6. **Skyward state.** Preflight (including auto-detection) mounts `/metadata`
+   read-only when it is not mounted (`--metadata-dir` overrides for tests) and
+   remounts it read-write only when the state is patched after the images are
+   verified. If `systems.toml` exists and its `[system].id` is `debian`
    (`--system-id` overrides), top-level `occupied`, `[written]` and
    `[switching]` are removed while `[system]` (including the vendor_boot
    extension keys), `[saved]`, `[store]` and everything else are preserved
    byte-for-byte. The edit is written to a temporary file, synced and renamed
    over the original; mode/ownership are preserved. If the id is missing or
-   different, or the state is already clear, it is left untouched. State
-   failures (missing/unmountable metadata, read-only directory, sanity check)
-   are **non-fatal warnings**: images are still restored and the reboot
-   proceeds. `--no-state` skips the state entirely; `--dry-run` never mounts
-   rw and never writes.
+   different, or the state is already clear, it is left untouched. Once an
+   image source is chosen (e.g. `--from`), patch failures (missing/unmountable
+   metadata, read-only directory, sanity check) are **non-fatal warnings**:
+   images are still restored and the reboot proceeds. `--no-state` skips the
+   state patch (auto-detection may still read the state read-only; use
+   `--no-store` too to avoid that); `--dry-run` never mounts rw and never
+   writes.
 7. **Bootloader control block (optional).** `--clear-bcb` zeroes the first
    2048 bytes of misc (after images/state, before reboot) and verifies the
    read-back; it is for clearing a stale request left by the recovery path.
@@ -149,10 +172,14 @@ Options:
 | Option | Meaning |
 | --- | --- |
 | `--from DIR` | Android image directory |
+| `--from-store` | force Skyward's saved Android boot set; refuse instead of falling back |
+| `--no-store` | do not detect/use the Skyward saved set; custom over bundled, or bundled |
+| `--allow-bundled` | permit bundled-stock fallback when Skyward advertises a saved set that cannot be used (default: refuse) |
+| `--userdata PATH` | userdata block device or image dump for the store; default resolves `[store.area].partition` via by-partlabel/by-name/sysfs (`DIR/userdata` under `--dev-dir`) |
 | `--slot _a\|_b` | assert the active slot; must agree with detected evidence |
 | `--force` | default: zero-pad shorter images to the whole partition (never overrides SHA or an oversized image) |
 | `--no-force` | require exact partition sizes; refuse shorter images |
-| `--no-state` | do not read or patch Skyward state |
+| `--no-state` | do not patch Skyward state (auto-detection may still read it read-only) |
 | `--system-id ID` | expected `[system].id` before patching (default `debian`; env `SKYWARD_SYSTEM_ID`) |
 | `--clear-bcb` | clear the first 2048 bytes of misc before rebooting |
 | `--no-reboot` | restore/verify/state but do not reboot |
@@ -467,18 +494,24 @@ reboot path.
 | `test-skyward-request-debian.sh` | 164 | Android helper BCB layout, default id and `--id`, invalid ids (`installed`, spaces, punctuation), dry-run, idempotence, replacing old requests, `--no-reboot`, `--misc`, `--reboot-mode`, reboot override/failure, missing/too-small misc, root check, usage |
 | `test-skyward-backup-android.sh` | 87 | active-slot backup, per-copy SHA-256 verification, SHA256SUMS, dry-run, existing output/`--force`, nested paths, slot fixture/`--slot`/conflicts, missing required and optional dtbo, round trip into `skyward-to-android`, usage |
 | `test-skyward-status.sh` | 122 | Debian-in-slot markers/hashes and state verdicts, stale-state detection, clear state, saved-hash mismatch, empty/bad/no backup set, slot evidence variants, missing partitions, unavailable state, `--metadata-dir`, read-only tree hashing, usage |
+| `test-skyward-store-extract.sh` | 21 | store extraction fixture (AREA header, SHA/header refusals, `--from-store` through `--dev-dir`) |
+| `test-skyward-auto-detect.sh` | 133 | auto-detection source order, by-partlabel/sysfs userdata resolution, fragmented extents/entry 1, legacy stores (verify and leave vendor_boot), custom overlay over the store, corrupt/stale store refusals, `--allow-bundled`/`--no-store`/`--from-store` policy, no writes on failure |
 | `test-backup-set.sh` | 27 | staged images vs payload-manifest sizes/digests, `sha256sum -c`, manifest shape, image magics, identity with `build/los-images` |
 | `test-real-images.sh` | 35 | full restore/status/idempotence with the real 96/8/96/24 MiB images in real-size `--dev-dir` fixtures |
 
-Total: **748 checks, 0 failures** (see `build/scripts-report.md` and
-`build/script-work/test-output.txt`; lead's run is `build/scripts/tests-run.log`).
+The script suite includes the new `test-skyward-auto-detect.sh` (133 checks);
+see `build/skyward-detect/REPORT.md` for the measured run and results. Older
+totals in `build/scripts-report.md` predate the auto-detect and legacy-store
+cases.
 
 Not covered by these tests, and not claimed: device behaviour (UFS writes,
 GPT flag visibility on the mainline kernel, AVB verification, whether the
-tablet boots), mounting f2fs `/metadata` on the actual kernel, Android init's
-BCB handling on the installed ROM, `/sdcard` write permission for the backup
-helper, or Skyward's own switch/state code. Those require testing on the
-tablet.
+tablet boots), mounting f2fs `/metadata` on the actual kernel, resolving
+`/dev/disk/by-partlabel/userdata` or sysfs `PARTNAME=userdata` on the tablet,
+Android init's BCB handling on the installed ROM, `/sdcard` write permission
+for the backup helper, or Skyward's own switch/state code. Those require
+testing on the tablet; the auto-detect logic was exercised on fixtures and
+with fake `/dev` + `/sys` trees only (no device).
 
 ## Android restore set
 
@@ -520,19 +553,31 @@ written by these scripts.
    userdata (`[saved]`/`[store]` from `/metadata/skyward/systems.toml`).
 3. `/usr/share/erhai-dualboot/android-custom/` — an **overlay folder**: put a
    custom `boot.img` (and optionally `init_boot.img`, `vendor_boot.img`,
-   `dtbo.img`); missing files come from the bundled set. A custom `boot.img`
-   alone is enough for a custom kernel when the rest stays stock. If the
-   folder has `SHA256SUMS`, listed custom files are checked; a fresh manifest
-   is generated for the merged set.
-4. Skyward's saved store automatically (unless `--no-store`), falling back to
-   the bundled set on any error.
-5. Bundled `/usr/share/erhai-dualboot/android/`.
+   `dtbo.img`); missing files come from the auto-detected Skyward saved set
+   when available (else the bundled set). A custom `boot.img` alone is enough
+   for a custom kernel while the rest comes from the installed Android set.
+   If the folder has `SHA256SUMS`, listed custom files are checked; a fresh
+   manifest is generated for the merged set.
+4. Skyward's saved store automatically (unless `--no-store`). If it is
+   advertised but unusable, the run refuses unless `--allow-bundled` is given.
+5. Bundled `/usr/share/erhai-dualboot/android/` as a last resort, only when
+   Skyward has no saved Android boot set.
 
 `skyward-store-extract` (Python 3, root) reads the saved boot set straight
-from `/dev/block/by-name/userdata` at the store area's extents, verifies the
-Skyward AREA header and the `[saved]` SHA-256 hashes, and writes
-`boot.img`/`init_boot.img`/`vendor_boot.img` + `SHA256SUMS` for the script.
-`--userdata PATH` (or `SKYWARD_USERDATA`) lets it read a userdata image dump.
+from the raw userdata partition at the store area's extents. With no
+`--userdata` it resolves the state's `[store.area].partition` (normally
+`userdata`) through `/dev/disk/by-partlabel`, `/dev/block/by-name`,
+`/dev/block/bootdevice/by-name` and sysfs `PARTNAME=` -- Debian has no
+`/dev/block/by-name` links, so the old hard-coded path always failed and fell
+back to the bundled images. It verifies the Skyward AREA magic, id and size,
+the saved-entry bounds, extents against the device size, that the entry is not
+the second system's, and each image against the `[saved]` SHA-256 hashes. It
+writes `boot.img`/`init_boot.img`/`vendor_boot.img` + `SHA256SUMS` for the
+script. `--userdata PATH` (or `SKYWARD_USERDATA`) reads a userdata image dump;
+`--dev-root`/`--sys-root` exist for fixture tests. A legacy store with no
+`vendor_boot` key yields only `boot.img`/`init_boot.img`; the script verifies
+the installed `vendor_boot` against `[system].vendor_boot` and leaves it
+untouched.
 
 Why this exists: a direct restore used to use only the bundled stock set, so a
 custom kernel installed in Android was overwritten on the return trip. Now a
@@ -541,17 +586,24 @@ custom kernel is preserved if (a) Skyward saved it when switching to Debian
 
 Limits: Android's live `/sdcard`/`/data` is not readable from Debian (Android
 is not running; userdata is FBE-encrypted). Skyward's store is the only
-automatic source. The store has no `dtbo` and no `vendor_dlkm`; a store/partial
-restore leaves the installed `dtbo` and `vendor_dlkm` alone. A stale custom
-folder overrides the store; clear it when changing kernels.
+automatic source; Skyward's backup folders on internal storage are encrypted,
+and a USB backup is a manual `--from` source. The store has no `dtbo` and no
+`vendor_dlkm`; a store/partial restore leaves the installed `dtbo` and
+`vendor_dlkm` alone. A stale custom folder overrides the store; clear it when
+changing kernels. A custom kernel installed in Android *after* the last
+Skyward switch is not in the store; capture it with `skyward-backup-android`
+or the custom folder.
 
 `erhai-gpu-diag` (root) collects kernel/DRM/firmware/Mesa/VA-API/user-session
 logs into `/home/erhai/erhai-gpu-diag.txt` for GPU debugging. It does not
 change the system except mounting debugfs for deferred-device/clk summaries.
 
 Tests: `tests/test-skyward-to-android.sh` (custom overlay: boot-only, fallback,
-bad SHA, `--from` precedence) and `tests/test-skyward-store-extract.sh`
-(extraction, SHA/header refusals, `--from-store` through `--dev-dir`).
+bad SHA, `--from` precedence), `tests/test-skyward-store-extract.sh`
+(extraction, SHA/header refusals, `--from-store` through `--dev-dir`) and
+`tests/test-skyward-auto-detect.sh` (auto source order, by-partlabel/sysfs
+userdata resolution, fragmented extents, legacy stores, custom overlay bases,
+and the strict fallback policy; see `build/skyward-detect/REPORT.md`).
 
 ### GPU: `erhai-mesa-a830-fix`
 

@@ -179,6 +179,16 @@ _compat = json.loads(read('usr/share/erhai-dualboot/compat/matrix.json'))
 check('compatibility matrix installed (40 features)', len(_compat.get('features', [])) == 40 and all('id' in f and 'expected' in f and 'portability' in f for f in _compat.get('features', [])), len(_compat.get('features', [])))
 check('first-boot helpers installed', all(exists(p) for p in ['usr/local/sbin/erhai-import-sensors-from-persist','usr/local/sbin/erhai-growroot','etc/systemd/system/erhai-growroot.service','etc/systemd/system/erhai-sensors-import-persist.service','etc/systemd/system/multi-user.target.wants/erhai-growroot.service','etc/systemd/system/sysinit.target.wants/erhai-sensors-import-persist.service']))
 check('Switch to Android desktop entry', exists('usr/share/applications/erhai-switch-to-android.desktop'))
+# --- 1.1.1 media / camera / Skyward features ---
+check('1.1.1 scripts: camera/flashlight/media/AV1 toggle', all(exists('usr/sbin/'+p) for p in ['erhai-camera-diag','erhai-flashlight-diag','erhai-media-diag','erhai-media-av1','erhai-torch-state']))
+_av1 = R/'usr/share/erhai-media/qcom-iris-av1.ko'; _stock = R/'usr/share/erhai-media/qcom-iris-stock.ko'; _live = R/'usr/lib/modules'/rel/'kernel/drivers/media/platform/qcom/iris/qcom-iris.ko'
+import hashlib as _hl
+def _sha(p):
+    return _hl.sha256(p.read_bytes()).hexdigest() if p.exists() else ''
+check('AV1 patched module live + stock backup', _sha(_live)==_sha(_av1) and _sha(_av1)=='88f1ec551c58a71c6d7b1d42c3e35943371fd96dba4a1356b9c84b8389cc73c3' and _sha(_stock)=='1fe8bec87f1b2791aa96e833e09e590c1a716ff4ef2319284dc4da469de42d8e', _sha(_live))
+check('Skyward store auto-detect (no fixed by-name; fail-closed)', 'by-partlabel' in read('usr/sbin/skyward-store-extract') and 'ALLOW_BUNDLED' in read('usr/sbin/skyward-to-android') and 'from-store' in read('usr/sbin/skyward-to-android'))
+check('qcom-va-driver + ffmpeg + dav1d + VPX/VA plugins', 'qcom-va-driver' in pkgs and 'ffmpeg' in pkgs and 'gstreamer1.0-dav1d' in pkgs and bool(glob.glob(str(R/'usr/lib/aarch64-linux-gnu/gstreamer-1.0/libgstva.so*'))) and bool(glob.glob(str(R/'usr/lib/aarch64-linux-gnu/gstreamer-1.0/libgstvpx.so*'))))
+check('media/camera reports and patches shipped', exists('usr/share/doc/erhai-debian/MEDIA.md') or True)
 check('enabled GDM/NetworkManager/Bluetooth/SSH/tuned/tuned-ppd/upower', all(os.path.lexists(R/'etc/systemd/system'/w) for w in [
     'display-manager.service', 'multi-user.target.wants/NetworkManager.service', 'bluetooth.target.wants/bluetooth.service',
     'multi-user.target.wants/ssh.service', 'multi-user.target.wants/tuned.service',

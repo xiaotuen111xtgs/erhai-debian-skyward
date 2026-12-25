@@ -294,7 +294,7 @@ class Ctx:
         self.sh('for f in /run/erhai-sensors/accel-gate.result /run/erhai-sensors/accel-gate.log /run/erhai-sensors-persist.log /var/lib/erhai/sensors/import.log; do [ -e "$f" ] && { echo "--- $f"; head -40 "$f"; }; done; ls -l /sys/devices/soc0 2>&1 | head -10', timeout=8)
         self.sh('systemd-detect-virt --vm 2>&1; echo rc=$?; systemctl show -p Virtualization --value 2>&1; cat /proc/self/mounts | grep -E "erhai-physical-platform|devicetree/base/hypervisor" || true', timeout=8)
         self.sh('journalctl -b --no-pager 2>/dev/null | grep -iE "erhai-sensors|sensors-import|iio-sensor|persist|erhai-physical|fastrpc-adsp" | tail -160', timeout=12)
-        self.sh("dpkg-query -W -f='${Package} ${Version}\\n' 2>/dev/null | grep -E '^(erhai|piano|qcom|gnome-shell|gnome-control|mutter|linux-image|pipewire|wireplumber|libcamera|gstreamer|iio|libssc|atusb|bluez|network-manager|iw|upower|tuned|power-profiles|gnome-snapshot|showtime|resources|waydroid|gunyah|snapd|ibus|fcitx|exfat|ntfs|udisks)'", timeout=10)
+        self.sh("dpkg-query -W -f='${Package} ${Version}\\n' 2>/dev/null | grep -E '^(erhai|piano|qcom|gnome-shell|gnome-control|mutter|linux-image|pipewire|wireplumber|libcamera|gstreamer|iio|libssc|atusb|bluez|network-manager|iw|upower|tuned|power-profiles|gnome-snapshot|showtime|resources|waydroid|gunyah|snapd|ibus|fcitx|exfat|ntfs|udisks|qcom-va-driver)'", timeout=10)
         return base
 
     # ---------- probes ----------
@@ -382,7 +382,7 @@ class Ctx:
                 try:
                     with open(f, 'rb') as fh:
                         data = fh.read()
-                    patched.append(os.path.basename(f) + (':A830-patched' if bytes.fromhex('01000544ffff0000') in data else ':unpatched'))
+                    patched.append(os.path.basename(f) + (':A830-native' if bytes.fromhex('01000544ffff0000') in data else ':unpatched'))
                 except Exception:
                     pass
         ev = [f'/dev/dri: {", ".join(os.path.basename(x) for x in dri) or "none"}',
@@ -551,7 +551,7 @@ class Ctx:
             return self.result('fail', ev, ['hci0 controller (kernel Bluetooth/QCA)'], bluetoothctl=bt, dmesg=dmesg[-10:])
         if not ctrl or 'No default controller' in bt:
             return self.result('partial', ev, ['BlueZ controller (bluetoothctl list)'],
-                               bluetoothctl=bt, service=svc, hint='Check erhai-bt-address.service; Python 3.13 bind fix required.')
+                               bluetoothctl=bt, service=svc, hint='Check erhai-bt-address.service; Python 3.13/3.14 bind fallback present.')
         return self.result('ok', ev, [], bluetoothctl=bt, address=ctrl, service=svc, dmesg=dmesg[-10:], manual='扫描/连接设备需人工确认')
 
     def probe_usb_gadget(self):
@@ -693,13 +693,13 @@ class Ctx:
             status = 'partial'
         else:
             status = 'ok'
-        return self.result(status, ev, missing, vainfo=trunc(vinfo, 5000), manual='需播放/编码实际验证；Iris V4L2 已存在。')
+        return self.result(status, ev, missing, vainfo=trunc(vinfo, 5000), manual='需播放/编码实际验证；run erhai-media-diag for AV1/HEVC/H264/VP8/VP9 de/en matrix.')
 
     def probe_camera(self):
         vdev = self.glob('/dev/video*')
         media = self.glob('/dev/media*')
         apps = self.present(['gnome-snapshot', 'cheese', 'gnome-camera'])
-        ipa = self.present(['libcamera-ipa', 'libcamera0.7', 'gstreamer1.0-libcamera'])
+        ipa = self.present(['libcamera-ipa', 'libcamera0.8', 'libcamera0.9', 'gstreamer1.0-libcamera'])
         pipe = self.sh('wpctl status 2>&1 | grep -iE "camera|libcamera" | head -10', log=False)[1].strip()
         dmesg = self.grep_dmesg(r'sc820|sc1300|camera|csiphy|cci|vfe', 20)
         ev = [f'/dev/video*: {len(vdev)}; /dev/media*: {len(media)}',

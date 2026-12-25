@@ -1,0 +1,148 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-only
+# Draft read-only media-capability probe for erhai (OnePlus Pad 2 Pro, SM8750P)
+# on Debian forky with qcom-va-driver + GStreamer 1.28 + FFmpeg 9.x.
+#
+# Usage:
+#   erhai-media-diag                 # quick matrix (default)
+#   erhai-media-diag --json          # machine-readable summary
+#   erhai-media-diag --hardware-tests  # also run qcom-va-driver-tests (needs package; takes minutes)
+#   erhai-media-diag --av1-qualify   # run qcom AV1 test incl. hidden-reference/lookahead cases
+#
+# It changes nothing and needs no root (run as a user in video/render groups).
+set -u
+JSON=0; HW_TESTS=0; AV1_TEST=0
+for a in "$@"; do
+  case "$a" in
+    --json) JSON=1 ;;
+    --hardware-tests) HW_TESTS=1 ;;
+    --av1-qualify) AV1_TEST=1 ;;
+    -h|--help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) echo "erhai-media-diag: unknown option $a" >&2; exit 2 ;;
+  esac
+done
+
+render=${ERHAI_RENDER_NODE:-/dev/dri/renderD128}
+dri=/usr/lib/aarch64-linux-gnu/dri
+gst() { command -v gst-inspect-1.0 >/dev/null 2>&1 && gst-inspect-1.0 "$1" >/dev/null 2>&1; }
+have() { command -v "$1" >/dev/null 2>&1; }
+
+# --- kernel / Iris ---------------------------------------------------------
+krel=$(uname -r)
+iris_mod=no
+if [ -d "/sys/module/qcom_iris" ] || [ -d "/sys/module/iris" ]; then iris_mod=yes; fi
+venus_mod=no; [ -d /sys/module/venus_core ] && venus_mod=yes
+iris_dts=no
+for d in /sys/bus/platform/devices/*video-codec* /sys/bus/platform/devices/*.video-codec; do
+  [ -e "$d" ] || continue
+  drv=$(basename "$(readlink -f "$d/driver" 2>/dev/null)" 2>/dev/null)
+  [ "$drv" = "iris_driver" ] || [ "$drv" = "qcom-iris" ] && iris_dts=yes
+done
+
+# --- V4L2 nodes and formats ------------------------------------------------
+dec_node=""; enc_node=""; dec_fmts=""; enc_fmts=""; v4l2_ok=no
+if have v4l2-ctl; then
+  while read -r node; do
+    [ -n "$node" ] || continue
+    card=$(v4l2-ctl -d "$node" --info 2>/dev/null | sed -n 's/^ *Card type *: *//p')
+    drv=$(v4l2-ctl -d "$node" --info 2>/dev/null | sed -n 's/^ *Driver name *: *//p')
+    [ "$drv" = "iris_driver" ] || continue
+    case "$card" in
+      *Decoder*)
+        dec_node=$node
+        dec_fmts=$(v4l2-ctl -d "$node" --list-formats-out 2>/dev/null | grep -oE "'(H264|HEVC|VP90|AV01|VP80)'" | tr -d "'" | paste -sd, -)
+        ;;
+      *Encoder*)
+        enc_node=$node
+        enc_fmts=$(v4l2-ctl -d "$node" --list-formats 2>/dev/null | grep -oE "'(H264|HEVC|VP90|AV01|VP80)'" | tr -d "'" | paste -sd, -)
+        ;;
+    esac
+  done < <(v4l2-ctl --list-devices 2>/dev/null | grep -oE '/dev/video[0-9]+' | sort -u)
+  [ -n "$dec_node" ] && v4l2_ok=yes
+fi
+
+# --- VA-API driver and profiles -------------------------------------------
+va_drv="none"; va_profiles=""; va_enc="no"
+for f in qcom_drv_video.so msm_drv_video.so v4l2_drv_video.so; do
+  [ -e "$dri/$f" ] && va_drv=$f && break
+done
+if have vainfo; then
+  vinfo=$(vainfo --display drm --device "$render" 2>&1 || true)
+  va_profiles=$(printf '%s\n' "$vinfo" | sed -n 's/^ *VAProfile\([A-Za-z0-9_]*\) *: *VAEntrypoint\([A-Za-z0-9_]*\).*/\1:\2/p' | sort -u | paste -sd, -)
+  printf '%s\n' "$vinfo" | grep -q 'VAEntrypointEncSlice' && va_enc=yes
+  printf '%s\n' "$vinfo" | grep -q 'Iris V4L2 stateful VA-API backend' && va_drv="qcom ($va_drv)"
+fi
+
+# --- GStreamer elements ----------------------------------------------------
+gst_va=""; gst_v4l2=""; gst_sw=""
+for e in vah264dec vah265dec vavp9dec vaav1dec vavp8dec vah264enc vah265enc; do gst "$e" && gst_va="$gst_va $e"; done
+for e in v4l2h264dec v4l2h265dec v4l2vp9dec v4l2av1dec v4l2vp8dec; do gst "$e" && gst_v4l2="$gst_v4l2 $e"; done
+for e in dav1ddec av1dec av1enc svtav1enc vp8dec vp8enc vp9dec vp9enc; do gst "$e" && gst_sw="$gst_sw $e"; done
+gst_va=${gst_va# }; gst_v4l2=${gst_v4l2# }; gst_sw=${gst_sw# }
+
+# --- FFmpeg ----------------------------------------------------------------
+ffmpeg_va="no"; ffmpeg_sw="no"
+if have ffmpeg; then
+  ffmpeg_va=$(ffmpeg -hide_banner -encoders 2>/dev/null | grep -qE ' (h264_vaapi|hevc_vaapi) ' && echo yes || echo no)
+  ffmpeg_sw=$(ffmpeg -hide_banner -encoders 2>/dev/null | grep -qE ' (libvpx|libvpx-vp9|libsvtav1|libaom-av1) ' && echo yes || echo no)
+fi
+
+# --- matrix ----------------------------------------------------------------
+# verdict: HW = exposed by Iris V4L2 + VA, SW = software fallback only,
+# AV1 = hardware-exposed but requires kernel NOSHOW patch + device qualification.
+hw_dec() { case ",$dec_fmts," in *",$1,"*) echo HW;; *) echo no;; esac; }
+hw_enc() { case ",$enc_fmts," in *",$1,"*) echo HW;; *) echo no;; esac; }
+
+rows=(
+  "AV1 decode|$(hw_dec AV01) exposed; VA:$(case "$va_profiles" in *AV1Profile0:VLD*) echo yes;; *) echo no;; esac); GStreamer:$(gst vaav1dec >/dev/null && echo vaav1dec || true)$( [ -n "$(echo "$gst_v4l2" | grep -o v4l2av1dec)" ] && echo ' v4l2av1dec' ); SW: dav1ddec/av1dec"
+  "HEVC decode|$(hw_dec HEVC); VA:$(case "$va_profiles" in *HEVCMain:VLD*) echo yes;; *) echo no;; esac); SW: avdec_h265/vp9dec"
+  "HEVC encode|$(hw_enc HEVC); VA:$( [ "$va_enc" = yes ] && echo EncSlice || echo no); SW: x265/libx265"
+  "H.264 decode|$(hw_dec H264); VA:$(case "$va_profiles" in *H264Main:VLD*) echo yes;; *) echo no;; esac)"
+  "H.264 encode|$(hw_enc H264); VA:$( [ "$va_enc" = yes ] && echo EncSlice || echo no); SW: x264/libx264"
+  "VP9 decode|$(hw_dec VP90); VA:$(case "$va_profiles" in *VP9Profile0:VLD*) echo yes;; *) echo no;; esac); SW: vp9dec"
+  "VP9 encode|no (Iris encoder has no VP9); SW: vp9enc / libvpx-vp9"
+  "VP8 decode|no (Iris V4L2/HFI has no VP8); SW: vp8dec / libvpx"
+  "VP8 encode|no (Iris V4L2/HFI has no VP8); SW: vp8enc / libvpx"
+)
+
+if [ "$JSON" = 1 ]; then
+  printf '{"kernel":"%s","iris_module":"%s","venus_module":"%s","iris_dts":"%s","decoder_node":"%s","decoder_formats":"%s","encoder_node":"%s","encoder_formats":"%s","va_driver":"%s","va_profiles":"%s","va_encode":"%s","gst_va":"%s","gst_v4l2":"%s","gst_sw":"%s","ffmpeg_va":"%s","ffmpeg_sw":"%s"}\n' \
+    "$krel" "$iris_mod" "$venus_mod" "$iris_dts" "$dec_node" "$dec_fmts" "$enc_node" "$enc_fmts" "$va_drv" "$va_profiles" "$va_enc" "$gst_va" "$gst_v4l2" "$gst_sw" "$ffmpeg_va" "$ffmpeg_sw"
+  exit 0
+fi
+
+echo "Kernel: $krel  qcom_iris=$iris_mod  venus_core=$venus_mod  iris_dts=$iris_dts"
+echo "V4L2: decoder=${dec_node:-none} [${dec_fmts:-?}]  encoder=${enc_node:-none} [${enc_fmts:-?}]"
+echo "VA-API: driver=$va_drv  encode=$va_enc"
+echo "VA profiles: ${va_profiles:-none}"
+echo "GStreamer VA: ${gst_va:-none}"
+echo "GStreamer V4L2: ${gst_v4l2:-none}"
+echo "GStreamer SW: ${gst_sw:-none}"
+echo "FFmpeg: vaapi=$ffmpeg_va  software(vpx/svtav1/aom)=$ffmpeg_sw"
+echo
+printf '%-14s %s\n' "CODEC" "EXPOSURE / FALLBACK"
+for r in "${rows[@]}"; do printf '%-14s %s\n' "${r%%|*}" "${r#*|}"; done
+echo
+echo "Notes:"
+echo " * AV1 hardware requires NOSHOW buffer recycling in qcom-iris (build/media/patches/0001-*)"
+echo "   plus on-device qualification (lookahead / hidden-reference streams included)."
+echo " * Iris exposes no VP8, no VP9 encode and no AV1 encode; those are software-only on this SoC."
+echo " * Turnip/Mesa 26.3.2 has no Vulkan Video; keep Firefox Vulkan Video disabled and use VA-API."
+echo " * GStreamer VA needs GST_VA_ALL_DRIVERS=1 (qcom vendor is outside the built-in allowlist)."
+
+if [ "$HW_TESTS" = 1 ] || [ "$AV1_TEST" = 1 ]; then
+  echo
+  if [ "$AV1_TEST" = 1 ]; then
+    echo ">>> AV1 qualification (hidden-reference/lookahead included)"
+    out=$(mktemp -d -t erhai-av1.XXXXXX) || exit 1
+    LIBVA_DRIVER_NAME=qcom GST_VA_ALL_DRIVERS=1 \
+      /usr/libexec/qcom-va-driver/tests/decoder/av1.py "$out" \
+      --driver-dir /usr/lib/aarch64-linux-gnu/dri --gstreamer --extended || rc=$?
+    echo "AV1 qualification rc=${rc:-0}; logs in $out"
+  fi
+  if [ "$HW_TESTS" = 1 ]; then
+    echo ">>> qcom-va-driver-tests (all installed hardware tests)"
+    LIBVA_DRIVER_NAME=qcom qcom-va-driver-tests || rc=$?
+  fi
+  exit ${rc:-0}
+fi

@@ -1,0 +1,44 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# erhai-flashlight-diag -- thin wrapper for the flashlight target of
+# erhai-camera-diag.  Captures the same timed window and bundle as:
+#
+#     sudo erhai-camera-diag --target flashlight
+#
+# All collection logic, bundle format and options live in erhai-camera-diag;
+# this wrapper only finds it (next to this file, or in /usr/local/sbin,
+# /usr/sbin) and prepends --target flashlight.  Extra options are passed
+# through (e.g. --duration 90, --launch none, --allow-nonroot, --help).
+
+set -u
+PROG=erhai-flashlight-diag
+
+main=
+self_dir=
+case "$0" in
+*/*)
+	self_dir=$(CDPATH= cd -- "${0%/*}" 2>/dev/null && pwd) || self_dir=${0%/*}
+	[ -f "$self_dir/erhai-camera-diag" ] && main="$self_dir/erhai-camera-diag"
+	;;
+*)
+	if command -v erhai-camera-diag >/dev/null 2>&1; then
+		main=$(command -v erhai-camera-diag)
+	fi
+	;;
+esac
+if [ -z "$main" ]; then
+	for p in /usr/local/sbin/erhai-camera-diag /usr/sbin/erhai-camera-diag /usr/local/bin/erhai-camera-diag /usr/bin/erhai-camera-diag; do
+		if [ -f "$p" ]; then main=$p; break; fi
+	done
+fi
+if [ -z "$main" ]; then
+	printf '%s: cannot find erhai-camera-diag next to %s or in /usr/local/sbin, /usr/sbin, /usr/local/bin, /usr/bin\n' "$PROG" "$0" >&2
+	exit 1
+fi
+
+if [ -x "$main" ]; then
+	exec "$main" --target flashlight "$@"
+else
+	exec sh "$main" --target flashlight "$@"
+fi
