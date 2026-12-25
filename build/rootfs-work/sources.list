@@ -1,7 +1,8 @@
-# Debian 13 (trixie) arm64 sources for the erhai Debian rootfs.
-# trixie-backports is used for Mesa (26.1.6, Adreno 830) and the
-# PipeWire/WirePlumber/libcamera audio/camera stack; see apt-preferences.
-deb http://deb.debian.org/debian trixie main contrib non-free-firmware
-deb http://deb.debian.org/debian trixie-updates main contrib non-free-firmware
-deb http://deb.debian.org/debian trixie-backports main contrib non-free-firmware
-deb http://deb.debian.org/debian-security trixie-security main contrib non-free-firmware
+# Debian forky (testing) arm64 sources for the erhai Debian rootfs.
+# No backports: forky provides Mesa 26.3.x, GNOME 51, libcamera 0.8, PipeWire
+# 1.6, WirePlumber 0.5 and iio-sensor-proxy 3.9 (with libssc) natively.
+# The sources are standard Debian suites so `apt full-upgrade` keeps working
+# when forky becomes Debian 14 stable and afterwards (stable / sid / next).
+deb http://deb.debian.org/debian forky main contrib non-free-firmware
+deb http://deb.debian.org/debian forky-updates main contrib non-free-firmware
+deb http://deb.debian.org/debian-security forky-security main contrib non-free-firmware

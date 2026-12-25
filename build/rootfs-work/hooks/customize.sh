@@ -1,5 +1,5 @@
 #!/bin/bash
-# mmdebstrap customize hook for the erhai Debian 13 arm64 rootfs.
+# mmdebstrap customize hook for the erhai Debian forky (testing) arm64 rootfs.
 #
 # Runs on the host, as root, with $1 = new rootfs directory, after all
 # packages are installed and before mmdebstrap cleanup. Everything here is

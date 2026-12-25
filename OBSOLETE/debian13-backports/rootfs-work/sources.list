@@ -1,0 +1,7 @@
+# Debian 13 (trixie) arm64 sources for the erhai Debian rootfs.
+# trixie-backports is used for Mesa (26.1.6, Adreno 830) and the
+# PipeWire/WirePlumber/libcamera audio/camera stack; see apt-preferences.
+deb http://deb.debian.org/debian trixie main contrib non-free-firmware
+deb http://deb.debian.org/debian trixie-updates main contrib non-free-firmware
+deb http://deb.debian.org/debian trixie-backports main contrib non-free-firmware
+deb http://deb.debian.org/debian-security trixie-security main contrib non-free-firmware
