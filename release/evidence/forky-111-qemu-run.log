@@ -1,0 +1,26 @@
+[sudo] password for deepseekharness: qemu-debian-init.cpio: 33 entries, 5730380 bytes
+booting /home/deepseekharness/debianforerhai/build/rootfs-forky.img (TCG; waiting for login prompt or multi-user target)...
+result=ok after 41s; log=/home/deepseekharness/debianforerhai/build/qemu-debian-forky-111.log
+[    0.000000] Linux version 7.4.0-rc2-erhai-dev-ge87020348141-af979cf31 (yzddmr6@onepluspad-2pro-mainline) (aarch64-linux-gnu-gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, GNU ld (GNU Binutils for Ubuntu) 2.42) #1-yzddmr6 SMP PREEMPT_DYNAMIC 2026-12-03T19:00:32+08:00
+[    2.564940] device-mapper: ioctl: 4.50.0-ioctl (2025-04-28) initialised: dm-devel@lists.linux.dev
+[    2.582583] skyward-debian: starting; waiting for /skyward/map
+[    2.596657] skyward-debian: root device is /dev/vda
+[    2.746013] EXT4-fs (vda): mounted filesystem 8f43c5a2-7c1e-4d2b-9a35-1e4b7c9d2f10 r/w with ordered data mode. Quota mode: none.
+[[0;32m  OK  [0m] Reached target [0;1;39mimports.target[0m - Image Downloads.
+[    6.349606] systemd[1]: Reached target imports.target - Image Downloads.
+[    6.351048] systemd[1]: Reached target remote-fs.target - Remote File Systems.
+[[0;32m  OK  [0m] Reached target [0;1;39mremote-fs.target[0m - Remote File Systems.
+[[0;32m  OK  [0m] Reached target [0;1;39mslices.target[0m - Slice Units.
+[    6.352452] systemd[1]: Reached target slices.target - Slice Units.
+[[0;32m  OK  [0m] Reached target [0;1;39mlocal-fs-pre.target[0m…Preparation for Local File Systems.
+[[0;32m  OK  [0m] Reached target [0;1;39mnss-lookup.target[0m - Host and Network Name Lookups.
+[[0;32m  OK  [0m] Reached target [0;1;39mswap.target[0m - Swaps.
+[[0;32m  OK  [0m] Reached target [0;1;39mlocal-fs.target[0m - Local File Systems.
+[[0;1;31mFAILED[0m] Failed to start [0;1;39merhai-physical-pla…[0met identity before desktop startup.
+[[0;32m  OK  [0m] Reached target [0;1;39msysinit.target[0m - System Initialization.
+[[0;32m  OK  [0m] Reached target [0;1;39mpaths.target[0m - Path Units.
+[[0;32m  OK  [0m] Reached target [0;1;39mtimers.target[0m - Timer Units.
+[[0;32m  OK  [0m] Reached target [0;1;39msockets.target[0m - Socket Units.
+[[0;32m  OK  [0m] Reached target [0;1;39mbasic.target[0m - Basic System.
+[[0;32m  OK  [0m] Reached target [0;1;39mnetwork.target[0m - Network.
+erhai-debian login: qemu-system-aarch64: terminating on signal 15 from pid 246271 (bash)

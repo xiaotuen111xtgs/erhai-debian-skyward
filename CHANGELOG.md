@@ -1,5 +1,39 @@
 # Changelog
 
+## v1.1.1 — 2026-12-25 (Debian forky)
+
+### Added
+
+- **Media**: forky `qcom-va-driver` 1.1.0 + tests, FFmpeg 9.1, GStreamer 1.28
+  VA/VPX/dav1d; AV1-capable patched `qcom-iris.ko` (NOSHOW/POC/tier) with stock
+  backup + `erhai-media-av1` toggle; `erhai-media-diag`; env ranks; docs/MEDIA.md.
+  AV1 experimental/device-qualification pending; VP8 de/en and VP9 encode are
+  software-only (no Iris hardware codec); H264/HEVC de/en + VP9 decode + AV1
+  decode hardware path; dav1d/libvpx fallbacks.
+- **Camera/flashlight log receivers**: `erhai-camera-diag` (`--target
+  rear|front|flashlight|all`, `--launch snapshot|focus|front`), wrapper
+  `erhai-flashlight-diag`, `erhai-torch-state`; root cause of Debian 13 Snapshot
+  failure (0.7/0.8 IPA split) fixed by forky; XDP/WirePlumber ordering workaround
+  documented; GNOME 51 extensions metadata 48–52 + kimpanel patches.
+- **Skyward auto-detect**: `skyward-to-android` resolves the saved Android boot
+  set from raw userdata (no `/dev/block/by-name`); validates AREA/extents/SHA;
+  fails closed if a saved set is advertised but unusable; `--allow-bundled`,
+  `--no-store`, `--from`; legacy store support; `--dry-run` source.
+  `skyward-store-extract` rewritten. Tests: 133 auto-detect + 21 store extract.
+- Update pack `1.1.0→1.1.1` (scripts + overlay + AV1 module + stock backup;
+  `erhai-media-av1`), packages `qcom-va-driver-tests`/`lz4`.
+- AV1 kernel patches 0001..0003 + build record under `build/media/`.
+
+### Verification
+
+- 1.1.1 rootfs 88/88, GNOME 51 18/18, package 21/21, QEMU login 41 s (erhai
+  7.4 kernel, image unchanged); image `f2552f9a…`, zip `436ba8fb…`.
+- Update pack offline install/dry-run; 1.0.0 pack scripts-only/convert-only/dry-run.
+- Skyward tests 133+21, existing suite 920; camera/media syntax and host smoke.
+- **Device tests still required**: AV1/media decode/encode, camera front/Snapshot,
+  flashlight, Skyward real-store round trip, 1.0.0 full in-place upgrade.
+
+
 ## v1.1.0 — 2026-12-25 (Debian forky)
 
 First **Debian forky (testing, Debian 14)** release, replacing Debian 13 trixie +

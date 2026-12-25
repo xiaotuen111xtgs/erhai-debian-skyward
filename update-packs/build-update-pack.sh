@@ -36,7 +36,7 @@ copy_script() { # src dest-name [mode]
 for f in skyward-to-android skyward-to-android-via-recovery skyward-status \
          skyward-request-debian skyward-backup-android skyward-store-extract \
          skyward-switch-common.sh erhai-gpu-diag erhai-bt-diag erhai-hw-diag \
-         erhai-compat-report erhai-camera-diag erhai-media-diag erhai-flashlight-diag; do
+         erhai-compat-report erhai-camera-diag erhai-media-diag erhai-flashlight-diag erhai-media-av1; do
 	copy_script "$SCRIPTS/$f" "$f"
 done
 # Android/Bluetooth/sensor helpers live in overlay or assets in the build tree.
@@ -81,6 +81,14 @@ fi
 # --- forky overlay delta (no modules/firmware; kernel unchanged) -----------
 rsync -a --exclude='usr/lib/modules' --exclude='usr/lib/firmware' --exclude='install-overlay.sh' \
 	"$OVERLAY/" "$STAGE/payload/overlay/"
+# 1.1.0 -> 1.1.1 ships the patched AV1-capable qcom-iris.ko (and keeps the stock
+# module under /usr/share/erhai-media for erhai-media-av1 disable). Modules and
+# firmware are otherwise unchanged by Debian releases and stay out of git.
+if [ "$FROM-$TO" = "1.1.0-1.1.1" ]; then
+	REL=7.4.0-rc2-erhai-dev-ge87020348141-af979cf31
+	MLIVE=usr/lib/modules/$REL/kernel/drivers/media/platform/qcom/iris/qcom-iris.ko
+	install -D -m 0644 "$ROOT/build/media/kernel/qcom-iris-av1.ko" "$STAGE/payload/overlay/$MLIVE"
+fi
 chmod -R u+rwX,go+rX "$STAGE"
 
 # --- manifest / checksums --------------------------------------------------
