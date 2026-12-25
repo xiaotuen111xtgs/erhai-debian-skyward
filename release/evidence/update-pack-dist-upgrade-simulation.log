@@ -1,0 +1,16 @@
+=== 1.0.0 update pack: trixie->forky conversion + apt simulation in copy of 1.0.0 rootfs ===
+[erhai-dist-upgrade] free space: 13 GiB; OS: Debian GNU/Linux 13 (trixie)
+[erhai-dist-upgrade] backing up apt state to /home/deepseekharness/debianforerhai/build/dist-upgrade-test/var/backups/erhai-update-1.0.0-to-1.1.0-20261225-161338
+[erhai-dist-upgrade] removing trixie pins/backports and writing standard forky suites
+[erhai-dist-upgrade] convert-only: apt sources/pins converted under /home/deepseekharness/debianforerhai/build/dist-upgrade-test (backup: /home/deepseekharness/debianforerhai/build/dist-upgrade-test/var/backups/erhai-update-1.0.0-to-1.1.0-20261225-161338); no packages changed
+
+--- apt-get update (forky; chroot/qemu) ---
+Fetched 33.6 MB in 11s (3,064 kB/s)
+Reading package lists...
+update_rc=0
+--- apt-get -s full-upgrade ---
+Use 'sudo apt autoremove' to remove them.
+1114 upgraded, 182 newly installed, 14 to remove and 0 not upgraded.
+sim_rc=0
+
+Note: -s simulation only; no packages were installed. Full in-place upgrade is a device test.
