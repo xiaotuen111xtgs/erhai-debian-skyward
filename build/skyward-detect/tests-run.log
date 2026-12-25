@@ -1,0 +1,1100 @@
+
+===== test-skyward-to-android.sh =====
+
+== slot detection ==
+ok   slot B: restore succeeds exit code
+ok   slot B: boot_b gets backup boot
+ok   slot B: init_boot_b gets backup init_boot
+ok   slot B: vendor_boot_b gets backup vendor_boot
+ok   slot B: dtbo_b gets backup dtbo
+ok   slot B: boot_a untouched
+ok   slot B: evidence is the slot fixture
+ok   slot B: no host-mutating commands
+ok   no slot evidence: refused exit code
+ok   no slot evidence: explains why
+ok   no slot evidence: nothing written
+ok   no slot evidence: no host-mutating commands
+ok   two active GPT slots: refused exit code
+ok   two active GPT slots: explains ambiguity
+ok   two active GPT slots: nothing written
+ok   GPT vs slot file conflict: refused exit code
+ok   GPT vs slot file conflict: explains conflict
+ok   GPT vs slot file conflict: nothing written
+ok   --slot disagreement: refused exit code
+ok   --slot disagreement: explains conflict
+ok   --slot disagreement: nothing written
+ok   --slot fallback: restore succeeds exit code
+ok   --slot fallback: writes slot B
+ok   --slot fallback: evidence is --slot
+ok   cmdline fallback: restore succeeds exit code
+ok   cmdline fallback: writes slot B
+ok   cmdline fallback: evidence is cmdline
+ok   bootconfig fallback: restore succeeds exit code
+ok   bootconfig fallback: writes slot A
+ok   bootconfig fallback: evidence is cmdline
+ok   malformed slot file: refused exit code
+ok   malformed slot file: explains
+ok   malformed slot file: nothing written
+ok   malformed cmdline suffix: refused exit code
+ok   malformed cmdline suffix: explains
+ok   malformed cmdline suffix: nothing written
+ok   unbootable other slot: restore succeeds exit code
+ok   unbootable other slot: writes slot A
+ok   unbootable other slot: reports state
+
+== dry-run ==
+ok   dry-run: succeeds exit code
+ok   dry-run: no host-mutating commands
+ok   dry-run: plans the boot write
+ok   dry-run: plans the state patch
+ok   dry-run: says nothing was written
+ok   dry-run: partitions unchanged
+ok   dry-run: state unchanged
+ok   dry-run: no leftover temp state
+
+== write, read-back and state patch ==
+ok   restore: succeeds exit code
+ok   restore: no host-mutating commands
+ok   restore: boot_a equals backup boot.img
+ok   restore: init_boot_a equals backup init_boot.img
+ok   restore: vendor_boot_a equals backup vendor_boot.img
+ok   restore: dtbo_a equals backup dtbo.img
+ok   restore: slot B untouched
+ok   restore: read-back verified before success
+ok   restore: boot_a read-back matches backup digest
+ok   restore: vendor_boot read-back verified
+ok   restore: dtbo read-back verified
+ok   restore: reports completion
+ok   restore: state cleared message
+ok   restore: state file mode preserved
+ok   restore: occupied removed
+ok   restore: [written] removed
+ok   restore: [switching] removed
+ok   restore: old written boot hash removed
+ok   restore: old written vendor_boot hash removed
+ok   restore: [system] id preserved
+ok   restore: new vendor_boot key preserved
+ok   restore: [system] vendor_boot hash preserved
+ok   restore: [saved] preserved
+ok   restore: saved boot hash preserved
+ok   restore: saved vendor_boot hash preserved
+ok   restore: [store] preserved
+ok   restore: store vendor_boot size preserved
+ok   restore: [store.area] preserved
+ok   restore: [system.root] preserved
+ok   restore: [system.set] preserved
+ok   restore: comment preserved
+ok   restore: no temp state left behind
+ok   restore: log records the slot
+ok   restore: log records the state patch
+ok   idempotence: second run succeeds exit code
+ok   idempotence: no host-mutating commands
+ok   idempotence: reports boot already matches
+ok   idempotence: skips the write
+ok   idempotence: reports state already clear
+ok   idempotence: partitions unchanged
+ok   idempotence: state unchanged
+ok   idempotence: log has both runs
+
+== reboot handling (host-safe) ==
+ok   dev-dir reboot: succeeds exit code
+ok   dev-dir reboot: suppressed
+ok   dev-dir reboot: no host-mutating commands
+ok   reboot override: succeeds exit code
+ok   reboot override: command ran
+ok   reboot override: logs the command
+ok   reboot override: no host-mutating commands
+ok   reboot override failure: exit 5 exit code
+ok   reboot override failure: explains images are safe
+ok   reboot override failure: no host-mutating commands
+
+== SHA256SUMS preflight ==
+ok   SHA manifest mismatch: refused exit code
+ok   SHA manifest mismatch: explains
+ok   SHA manifest mismatch: nothing written
+ok   SHA manifest missing entry: refused exit code
+ok   SHA manifest missing entry: explains
+ok   SHA manifest missing entry: nothing written
+ok   corrupted image: refused exit code
+ok   corrupted image: explains SHA mismatch
+ok   corrupted image: nothing written
+ok   missing SHA256SUMS: allowed exit code
+ok   missing SHA256SUMS: warns
+ok   missing SHA256SUMS: still writes and verifies
+ok   missing image directory: refused exit code
+ok   missing image directory: explains
+
+== size handling and --force zero padding ==
+ok   short image with --no-force: refused exit code
+ok   short image with --no-force: explains size mismatch
+ok   short image with --no-force: mentions --no-force
+ok   short image with --no-force: mentions --force
+ok   short image with --no-force: nothing written
+ok   short image default dry-run: succeeds exit code
+ok   short image default dry-run: plans zero padding
+ok   short image default dry-run: nothing written
+ok   short image default: succeeds exit code
+ok   short image default: reports zero padding
+ok   short image default: reports zero-padded read-back
+ok   short image default: boot_a is image + zeros
+ok   short image default: padding bytes are zero
+ok   short image default: init_boot exact write
+ok   short image default: vendor_boot exact write
+ok   short image default: dtbo exact write
+ok   padded second run (--force): succeeds exit code
+ok   padded second run (--force): skips the write
+ok   padded second run (--force): mentions padding in plan
+ok   padded second run (--force): digest unchanged
+ok   exact image with --no-force: succeeds exit code
+ok   exact image with --no-force: boot_a exact
+ok   oversized image: refused even with --force exit code
+ok   oversized image: explains
+ok   oversized image: nothing written
+ok   dtbo absent: restore succeeds exit code
+ok   dtbo absent: says it is optional
+ok   dtbo absent: says partition untouched
+ok   dtbo absent: dtbo_a untouched
+ok   dtbo absent: boot_a still restored
+ok   dtbo absent: no dtbo read-back
+
+== Skyward state handling ==
+ok   other-id state: restore still succeeds exit code
+ok   other-id state: warns about the id
+ok   other-id state: notes state not updated
+ok   other-id state: state untouched
+ok   other-id state: occupied still present
+ok   other-id state: [written] still present
+ok   other-id state: [switching] still present
+ok   other-id state: partitions restored
+ok   --system-id override: succeeds exit code
+ok   --system-id override: clears the state
+ok   --system-id override: occupied cleared
+ok   --system-id override: id preserved
+ok   --system-id override: new key preserved
+ok   no-id state: restore succeeds exit code
+ok   no-id state: warns
+ok   no-id state: state untouched
+ok   no-id state: partitions restored
+ok   already-clear state: succeeds exit code
+ok   already-clear state: reported
+ok   already-clear state: unchanged
+ok   already-clear state: partitions restored
+ok   --no-state: succeeds exit code
+ok   --no-state: reports skip
+ok   --no-state: state untouched
+ok   --no-state: partitions restored
+ok   absent metadata: succeeds exit code
+ok   absent metadata: says nothing to patch
+ok   absent metadata: partitions restored
+ok   occupied-slot mismatch: succeeds exit code
+ok   occupied-slot mismatch: warns
+ok   occupied-slot mismatch: cleared
+ok   saved-hash mismatch: succeeds exit code
+ok   saved-hash mismatch: warns
+ok   saved-hash mismatch: still clears state
+ok   switching-only state: succeeds exit code
+ok   switching-only state: plan notes switching
+ok   switching-only state: [switching] removed
+ok   switching-only state: [saved] preserved
+ok   state patch failure: restore still succeeds exit code
+ok   state patch failure: warns
+ok   state patch failure: notes state not updated
+ok   state patch failure: state untouched
+ok   state patch failure: partitions restored
+ok   state patch failure: no temp file left
+
+== stale BCB handling and --clear-bcb ==
+ok   stale BCB: restore succeeds exit code
+ok   stale BCB: warns about pending command
+ok   stale BCB: suggests --clear-bcb
+ok   stale BCB: misc untouched without the flag
+ok   --clear-bcb: restore succeeds exit code
+ok   --clear-bcb: reports clear and verify
+ok   --clear-bcb: verification message
+ok   --clear-bcb: first 2048 bytes all zero
+ok   --clear-bcb: bytes after 2048 preserved
+ok   --clear-bcb: partitions restored
+ok   --clear-bcb missing misc: refused exit code
+ok   --clear-bcb missing misc: explains
+ok   --clear-bcb missing misc: nothing written
+ok   --clear-bcb dry-run: succeeds exit code
+ok   --clear-bcb dry-run: plans the clear
+ok   --clear-bcb dry-run: misc unchanged
+ok   --clear-bcb dry-run: no host-mutating commands
+
+== defaults, logging and usage ==
+ok   installed fallback: succeeds exit code
+ok   installed fallback: finds script-adjacent android-backup
+ok   installed fallback: uses the fallback directory
+ok   installed fallback: partitions restored
+ok   installed fallback: no host-mutating commands
+
+== custom Android image folder ==
+ok   custom overlay: succeeds exit code
+ok   custom overlay: reports the custom set
+ok   custom overlay: names the folder
+ok   custom overlay: boot_a gets custom boot.img
+ok   custom overlay: init_boot_a falls back to bundled init_boot
+ok   custom overlay: vendor_boot_a falls back to bundled vendor_boot
+ok   custom overlay: dtbo_a falls back to bundled dtbo
+ok   custom overlay: no host-mutating commands
+ok   custom overlay: bad SHA256SUMS refused exit code
+ok   custom overlay: bad SHA256SUMS writes nothing
+ok   custom overlay: explicit --from wins exit code
+ok   custom overlay: --from restores bundled boot
+ok   env log file: succeeds exit code
+ok   env log file: created
+ok   env log file: records the slot
+ok   usage: unknown option -> 1 exit code
+ok   usage: mentions --help
+ok   usage: bad --slot -> 1 exit code
+ok   usage: explains bad slot
+ok   usage: missing --dev-dir -> 1 exit code
+ok   usage: --help -> 0 exit code
+ok   usage: --help prints usage
+
+test-skyward-to-android: 232 passed, 0 failed
+
+===== test-skyward-to-android-via-recovery.sh =====
+
+== write, layout and read-back ==
+ok   BCB write: succeeds exit code
+ok   BCB write: no host-mutating commands
+ok   BCB write: reports writing
+ok   BCB write: reports read-back verification
+ok   BCB write: reports preserved fields
+ok   BCB write: reports no reboot
+ok   BCB write: command field starts with boot-recovery
+ok   BCB write: command field NUL-padded through byte 31
+ok   BCB write: recovery message begins at offset 64
+ok   BCB write: recovery field NUL-padded through byte 831
+ok   BCB write: status field (32..63) preserved
+ok   BCB write: stage field (832..863) preserved
+ok   BCB write: reserved field (864..2047) preserved
+ok   BCB write: bytes after the 2048-byte BCB preserved
+ok   BCB write: misc size unchanged
+ok   BCB write: command field has no data past byte 32
+ok   BCB write: log records the request
+
+== dry-run ==
+ok   dry-run: succeeds exit code
+ok   dry-run: no host-mutating commands
+ok   dry-run: shows the current empty BCB
+ok   dry-run: plans the write
+ok   dry-run: says misc was not written
+ok   dry-run: misc unchanged
+ok   dry-run: no write happened
+
+== idempotence ==
+ok   idempotence: second run succeeds exit code
+ok   idempotence: reports already set
+ok   idempotence: reports verified
+ok   idempotence: misc unchanged
+ok   idempotence: no host-mutating commands
+ok   idempotence: command field starts with boot-recovery
+ok   idempotence: command field NUL-padded through byte 31
+ok   idempotence: recovery message begins at offset 64
+ok   idempotence: recovery field NUL-padded through byte 831
+ok   idempotence: status field (32..63) preserved
+ok   idempotence: stage field (832..863) preserved
+ok   idempotence: reserved field (864..2047) preserved
+ok   idempotence: bytes after the 2048-byte BCB preserved
+ok   dry-run on set BCB: succeeds exit code
+ok   dry-run on set BCB: reports already set
+ok   dry-run on set BCB: no reboot
+ok   dry-run on set BCB: misc unchanged
+
+== replacing another request ==
+ok   replace other request: succeeds exit code
+ok   replace other request: shows the old command
+ok   replace other request: warns about replacement
+ok   replace other request: command field starts with boot-recovery
+ok   replace other request: command field NUL-padded through byte 31
+ok   replace other request: recovery message begins at offset 64
+ok   replace other request: recovery field NUL-padded through byte 831
+ok   replace other request: status field (32..63) preserved
+ok   replace other request: stage field (832..863) preserved
+ok   replace other request: reserved field (864..2047) preserved
+ok   replace other request: bytes after the 2048-byte BCB preserved
+ok   replace other request: no host-mutating commands
+ok   replace other args: succeeds exit code
+ok   replace other args: no wrong-command warning
+ok   replace other args: command field starts with boot-recovery
+ok   replace other args: command field NUL-padded through byte 31
+ok   replace other args: recovery message begins at offset 64
+ok   replace other args: recovery field NUL-padded through byte 831
+ok   replace other args: status field (32..63) preserved
+ok   replace other args: stage field (832..863) preserved
+ok   replace other args: reserved field (864..2047) preserved
+ok   replace other args: bytes after the 2048-byte BCB preserved
+ok   replace other args: shows old recovery message
+
+== reboot handling ==
+ok   dev-dir reboot: succeeds exit code
+ok   dev-dir reboot: suppressed
+ok   dev-dir reboot: no host-mutating commands
+ok   --reboot-argument accepted: succeeds exit code
+ok   --reboot-argument accepted: dev-dir suppresses reboot
+ok   --reboot-argument accepted: no host-mutating commands
+ok   reboot override: succeeds exit code
+ok   reboot override: command ran
+ok   reboot override: logs the command
+ok   reboot override: no host-mutating commands
+ok   reboot failure: exit 5 exit code
+ok   reboot failure: explains BCB is safe
+ok   reboot failure: command field starts with boot-recovery
+ok   reboot failure: command field NUL-padded through byte 31
+ok   reboot failure: recovery message begins at offset 64
+ok   reboot failure: recovery field NUL-padded through byte 831
+ok   reboot failure: status field (32..63) preserved
+ok   reboot failure: stage field (832..863) preserved
+ok   reboot failure: reserved field (864..2047) preserved
+ok   reboot failure: bytes after the 2048-byte BCB preserved
+ok   reboot failure: no host-mutating commands
+
+== refusal paths and usage ==
+ok   too-small misc: refused exit code
+ok   too-small misc: explains
+ok   too-small misc: misc unchanged
+ok   too-small misc: no host-mutating commands
+ok   missing misc: refused exit code
+ok   missing misc: explains
+ok   missing --dev-dir: usage error exit code
+ok   missing --dev-dir: explains
+ok   unknown option: usage error exit code
+ok   unknown option: mentions --help
+ok   unexpected argument: usage error exit code
+ok   --help: exit 0 exit code
+ok   --help: prints usage
+ok   --help: documents the caveat
+
+test-skyward-to-android-via-recovery: 99 passed, 0 failed
+
+===== test-skyward-request-debian.sh =====
+
+== default id and BCB layout ==
+ok   request: succeeds exit code
+ok   request: no host-mutating commands
+ok   request: reports the misc node
+ok   request: reports old empty BCB
+ok   request: reports write
+ok   request: reports verified write
+ok   request: reports preserved fields
+ok   request: reports no reboot
+ok   request: prints manual reboot options
+ok   request: command field starts with boot-recovery
+ok   request: command field NUL-padded through byte 31
+ok   request: recovery message begins at offset 64
+ok   request: recovery field NUL-padded through byte 831
+ok   request: status field (32..63) preserved
+ok   request: stage field (832..863) preserved
+ok   request: reserved field (864..2047) preserved
+ok   request: bytes after the 2048-byte BCB preserved
+ok   request: misc size unchanged
+
+== --id ==
+ok   --id custom: succeeds exit code
+ok   --id custom: plans the custom request
+ok   --id custom: command field starts with boot-recovery
+ok   --id custom: command field NUL-padded through byte 31
+ok   --id custom: recovery message begins at offset 64
+ok   --id custom: recovery field NUL-padded through byte 831
+ok   --id custom: status field (32..63) preserved
+ok   --id custom: stage field (832..863) preserved
+ok   --id custom: reserved field (864..2047) preserved
+ok   --id custom: bytes after the 2048-byte BCB preserved
+ok   --id custom: no host-mutating commands
+ok   --id with allowed punctuation: succeeds exit code
+ok   --id with allowed punctuation: command field starts with boot-recovery
+ok   --id with allowed punctuation: command field NUL-padded through byte 31
+ok   --id with allowed punctuation: recovery message begins at offset 64
+ok   --id with allowed punctuation: recovery field NUL-padded through byte 831
+ok   --id with allowed punctuation: status field (32..63) preserved
+ok   --id with allowed punctuation: stage field (832..863) preserved
+ok   --id with allowed punctuation: reserved field (864..2047) preserved
+ok   --id with allowed punctuation: bytes after the 2048-byte BCB preserved
+ok   invalid --id 'installed': refused exit code
+ok   invalid --id 'installed': misc unchanged
+ok   invalid --id 'bad id': refused exit code
+ok   invalid --id 'bad id': misc unchanged
+ok   invalid --id 'semi;colon': refused exit code
+ok   invalid --id 'semi;colon': misc unchanged
+ok   invalid --id 'slash/id': refused exit code
+ok   invalid --id 'slash/id': misc unchanged
+ok   invalid --id '': refused exit code
+ok   invalid --id '': misc unchanged
+ok   --id without value: refused exit code
+ok   --id without value: explains
+ok   --id without value: no host-mutating commands
+
+== dry-run ==
+ok   dry-run: succeeds exit code
+ok   dry-run: no host-mutating commands
+ok   dry-run: shows current empty BCB
+ok   dry-run: plans the write
+ok   dry-run: says no write or reboot
+ok   dry-run: misc unchanged
+ok   dry-run: command field still empty
+
+== idempotence ==
+ok   idempotence: second run succeeds exit code
+ok   idempotence: reports already set
+ok   idempotence: reports verified
+ok   idempotence: reports already set and verified
+ok   idempotence: misc unchanged
+ok   idempotence: no host-mutating commands
+ok   idempotence: command field starts with boot-recovery
+ok   idempotence: command field NUL-padded through byte 31
+ok   idempotence: recovery message begins at offset 64
+ok   idempotence: recovery field NUL-padded through byte 831
+ok   idempotence: status field (32..63) preserved
+ok   idempotence: stage field (832..863) preserved
+ok   idempotence: reserved field (864..2047) preserved
+ok   idempotence: bytes after the 2048-byte BCB preserved
+ok   dry-run on set BCB: succeeds exit code
+ok   dry-run on set BCB: reports already set
+ok   dry-run on set BCB: no reboot
+ok   dry-run on set BCB: misc unchanged
+
+== replacing an existing request ==
+ok   replace old command: succeeds exit code
+ok   replace old command: shows the old request
+ok   replace old command: says it replaces it
+ok   replace old command: command field starts with boot-recovery
+ok   replace old command: command field NUL-padded through byte 31
+ok   replace old command: recovery message begins at offset 64
+ok   replace old command: recovery field NUL-padded through byte 831
+ok   replace old command: status field (32..63) preserved
+ok   replace old command: stage field (832..863) preserved
+ok   replace old command: reserved field (864..2047) preserved
+ok   replace old command: bytes after the 2048-byte BCB preserved
+ok   replace old command: no host-mutating commands
+ok   replace old args: succeeds exit code
+ok   replace old args: shows old recovery message
+ok   replace old args: no wrong-command note
+ok   replace old args: command field starts with boot-recovery
+ok   replace old args: command field NUL-padded through byte 31
+ok   replace old args: recovery message begins at offset 64
+ok   replace old args: recovery field NUL-padded through byte 831
+ok   replace old args: status field (32..63) preserved
+ok   replace old args: stage field (832..863) preserved
+ok   replace old args: reserved field (864..2047) preserved
+ok   replace old args: bytes after the 2048-byte BCB preserved
+
+== reboot handling ==
+ok   dev-dir reboot: succeeds exit code
+ok   dev-dir reboot: suppressed
+ok   dev-dir reboot: no host-mutating commands
+ok   dev-dir reboot: command field starts with boot-recovery
+ok   dev-dir reboot: command field NUL-padded through byte 31
+ok   dev-dir reboot: recovery message begins at offset 64
+ok   dev-dir reboot: recovery field NUL-padded through byte 831
+ok   dev-dir reboot: status field (32..63) preserved
+ok   dev-dir reboot: stage field (832..863) preserved
+ok   dev-dir reboot: reserved field (864..2047) preserved
+ok   dev-dir reboot: bytes after the 2048-byte BCB preserved
+ok   reboot override: succeeds exit code
+ok   reboot override: command ran
+ok   reboot override: logs the command
+ok   reboot override: no host-mutating commands
+ok   --reboot-mode normal: succeeds exit code
+ok   --reboot-mode normal: command ran
+ok   --reboot-mode normal: command field starts with boot-recovery
+ok   --reboot-mode normal: command field NUL-padded through byte 31
+ok   --reboot-mode normal: recovery message begins at offset 64
+ok   --reboot-mode normal: recovery field NUL-padded through byte 831
+ok   --reboot-mode normal: status field (32..63) preserved
+ok   --reboot-mode normal: stage field (832..863) preserved
+ok   --reboot-mode normal: reserved field (864..2047) preserved
+ok   --reboot-mode normal: bytes after the 2048-byte BCB preserved
+ok   --reboot-mode sideways: refused exit code
+ok   --reboot-mode sideways: explains
+ok   --reboot-mode sideways: misc unchanged
+ok   reboot failure: exit 5 exit code
+ok   reboot failure: explains BCB is safe
+ok   reboot failure: command field starts with boot-recovery
+ok   reboot failure: command field NUL-padded through byte 31
+ok   reboot failure: recovery message begins at offset 64
+ok   reboot failure: recovery field NUL-padded through byte 831
+ok   reboot failure: status field (32..63) preserved
+ok   reboot failure: stage field (832..863) preserved
+ok   reboot failure: reserved field (864..2047) preserved
+ok   reboot failure: bytes after the 2048-byte BCB preserved
+ok   reboot failure: no host-mutating commands
+
+== fixtures, refusal paths and usage ==
+ok   --misc override: succeeds exit code
+ok   --misc override: command field starts with boot-recovery
+ok   --misc override: command field NUL-padded through byte 31
+ok   --misc override: recovery message begins at offset 64
+ok   --misc override: recovery field NUL-padded through byte 831
+ok   --misc override: status field (32..63) preserved
+ok   --misc override: stage field (832..863) preserved
+ok   --misc override: reserved field (864..2047) preserved
+ok   --misc override: bytes after the 2048-byte BCB preserved
+ok   --misc override: dev-dir misc not created
+ok   missing misc: refused exit code
+ok   missing misc: explains
+ok   too-small misc: refused exit code
+ok   too-small misc: explains short read
+ok   too-small misc: misc unchanged
+ok   missing --dev-dir: usage error exit code
+ok   missing --dev-dir: explains
+ok   non-root without fixtures: refused exit code
+ok   non-root without fixtures: explains root requirement
+ok   non-root without fixtures: no host-mutating commands
+ok   unknown option: usage error exit code
+ok   unknown option: mentions --help
+ok   unexpected argument: usage error exit code
+ok   --help: exit 0 exit code
+ok   --help: prints usage
+ok   --help: documents the --id request
+
+test-skyward-request-debian: 164 passed, 0 failed
+
+===== test-skyward-backup-android.sh =====
+
+== back up the active slot ==
+ok   backup: succeeds exit code
+ok   backup: no host-mutating commands
+ok   backup: source partitions untouched
+ok   backup: reports slot from fixture
+ok   backup: reports the output directory
+ok   backup: reports boot copy
+ok   backup: reports init_boot copy
+ok   backup: reports vendor_boot copy
+ok   backup: reports dtbo copy
+ok   backup: reports completion
+ok   backup: explains the next step
+ok   backup: directory contains exactly 5 files
+ok   backup: boot.img bytes equal source
+ok   backup: boot.img SHA-256 equals source
+ok   backup: init_boot.img bytes equal source
+ok   backup: init_boot.img SHA-256 equals source
+ok   backup: vendor_boot.img bytes equal source
+ok   backup: vendor_boot.img SHA-256 equals source
+ok   backup: dtbo.img bytes equal source
+ok   backup: dtbo.img SHA-256 equals source
+ok   backup: SHA256SUMS bytes equal the backup set manifest
+ok   backup: SHA256SUMS verifies
+ok   backup: no SHA256SUMS temp left beside output
+
+== dry-run ==
+ok   dry-run: succeeds exit code
+ok   dry-run: no host-mutating commands
+ok   dry-run: plans boot
+ok   dry-run: plans init_boot
+ok   dry-run: plans vendor_boot
+ok   dry-run: plans dtbo
+ok   dry-run: says nothing written
+ok   dry-run: output directory not created
+
+== existing output and --force ==
+ok   existing output without --force: refused exit code
+ok   existing output: explains
+ok   existing output: left untouched
+ok   existing output: no host-mutating commands
+ok   existing output with --force: succeeds exit code
+ok   --force: reports replacement
+ok   --force: old file removed
+ok   --force: backup installed
+ok   --force: SHA256SUMS installed
+
+== nested output path and side effects ==
+ok   nested output: succeeds exit code
+ok   nested output: reports completion
+ok   nested output: images installed
+
+== slot variants ==
+ok   slot B: succeeds exit code
+ok   slot B: evidence is the fixture
+ok   slot B: backed up boot_b
+ok   slot B: boot.img equals backup
+ok   slot B: SHA256SUMS verifies
+ok   --slot conflict: refused exit code
+ok   --slot conflict: explains
+ok   --slot conflict: no output directory
+ok   --slot conflict: no host-mutating commands
+ok   no slot evidence: refused exit code
+ok   no slot evidence: explains
+ok   no slot evidence: no output directory
+ok   --slot fallback: succeeds exit code
+ok   --slot fallback: evidence is --slot
+ok   --slot fallback: backup installed
+
+== missing partitions ==
+ok   missing vendor_boot: refused exit code
+ok   missing vendor_boot: explains
+ok   missing vendor_boot: no output directory
+ok   missing vendor_boot: no host-mutating commands
+ok   missing dtbo: succeeds exit code
+ok   missing dtbo: reports optional
+ok   missing dtbo: no dtbo.img
+ok   missing dtbo: SHA256SUMS has 3 lines
+ok   missing dtbo: SHA256SUMS verifies
+
+== round trip: restored from a freshly backed-up set ==
+ok   round trip: restore from fresh backup succeeds exit code
+ok   round trip: no host-mutating commands
+ok   round trip: boot read-back verified
+ok   round trip: state absent handled
+ok   round trip: boot_a equals backup
+ok   round trip: vendor_boot_a equals backup
+ok   round trip: dtbo_a equals backup
+
+== refusal paths and usage ==
+ok   non-root without fixtures: refused exit code
+ok   non-root without fixtures: explains root requirement
+ok   non-root without fixtures: no output
+ok   non-root without fixtures: no host-mutating commands
+ok   empty --out: usage error exit code
+ok   empty --out: explains
+ok   bad --slot: usage error exit code
+ok   missing --dev-dir: usage error exit code
+ok   unknown option: usage error exit code
+ok   unknown option: mentions --help
+ok   --help: exit 0 exit code
+ok   --help: prints usage
+ok   --help: documents refreshing the restore set
+
+test-skyward-backup-android: 87 passed, 0 failed
+
+===== test-skyward-status.sh =====
+
+== Debian in the slot: markers, state and consistency ==
+ok   debian: status succeeds exit code
+ok   debian: no host-mutating commands
+ok   debian: read-only (dev tree unchanged)
+ok   debian: read-only (backup store unchanged)
+ok   debian: title says read-only
+ok   debian: reports GPT evidence
+ok   debian: active slot from GPT
+ok   debian: boot hash and marker
+ok   debian: boot cmdline and mainline hint
+ok   debian: boot differs from backup
+ok   debian: init_boot differs from backup
+ok   debian: vendor_boot marker
+ok   debian: vendor_boot differs from backup
+ok   debian: dtbo marker and mismatch
+ok   debian: overall set differs
+ok   debian: backup set path
+ok   debian: manifest ok
+ok   debian: backup image digest
+ok   debian: state path
+ok   debian: occupied shown
+ok   debian: system table shown
+ok   debian: new vendor_boot key shown
+ok   debian: saved table shown
+ok   debian: written table shown
+ok   debian: switching absent
+ok   debian: store sizes shown
+ok   debian: written matches partitions
+ok   debian: saved matches backup
+ok   debian: state says other system occupies slot
+ok   debian: consistent with Debian in slot
+ok   debian: reads misc BCB
+ok   debian: reports no writes
+
+== Android in the slot with stale Skyward state ==
+ok   stale: status succeeds exit code
+ok   stale: no host-mutating commands
+ok   stale: read-only (dev tree unchanged)
+ok   stale: Android boot matches backup
+ok   stale: Android init_boot matches backup
+ok   stale: vendor_boot marker and match
+ok   stale: vendor_boot matches backup
+ok   stale: dtbo matches backup
+ok   stale: overall Android set matches
+ok   stale: written hashes mismatch
+ok   stale: saved matches backup
+ok   stale: state still says other system
+ok   stale: verdict flags stale state
+ok   stale: suggests skyward-to-android
+
+== Clear state with Android in the slot ==
+ok   clear: status succeeds exit code
+ok   clear: read-only (dev tree unchanged)
+ok   clear: occupied absent
+ok   clear: written absent
+ok   clear: switching absent
+ok   clear: written verdict absent
+ok   clear: state says installed system
+ok   clear: consistent verdict
+ok   clear: overall set matches
+ok   clear: saved matches backup
+
+== State saved-hash mismatch, empty and bad backup sets ==
+ok   saved-mismatch: status succeeds exit code
+ok   saved-mismatch: written still matches
+ok   saved-mismatch: saved differs
+ok   empty store: status succeeds exit code
+ok   empty store: no host-mutating commands
+ok   empty store: names the directory
+ok   empty store: reports missing boot image
+ok   empty store: partition comparison says MISSING
+ok   empty store: overall unknown
+ok   empty store: saved comparison unavailable
+ok   empty store: state comparison cannot run
+ok   bad manifest: status succeeds exit code
+ok   bad manifest: no host-mutating commands
+ok   bad manifest: flags SHA256SUMS mismatch
+ok   bad manifest: flags the image line
+ok   bad manifest: explains the mismatch
+ok   bad manifest: partition comparison still matches image bytes
+ok   bad manifest: Android set still matches bytes
+ok   no store: status succeeds exit code
+ok   no store: no host-mutating commands
+ok   no store: reports not found
+ok   no store: partition comparison says no backup set
+ok   no store: state comparison cannot run
+ok   --from alias: status succeeds exit code
+ok   --from alias: names the backup set
+ok   missing --store: usage error exit code
+ok   missing --store: explains
+
+== Slot evidence variants ==
+ok   cmdline: status succeeds exit code
+ok   cmdline: evidence line
+ok   cmdline: active slot from cmdline
+ok   cmdline: no GPT flags line
+ok   slot file: status succeeds exit code
+ok   slot file: evidence line
+ok   slot file: active slot from fixture
+ok   slot file: boot_b matches backup
+ok   --slot fallback: status succeeds exit code
+ok   --slot fallback: evidence line
+ok   --slot fallback: active slot from option
+ok   --slot conflict: refused exit code
+ok   --slot conflict: explains
+ok   no slot evidence: refused exit code
+ok   no slot evidence: explains
+ok   two active slots: refused exit code
+ok   two active slots: explains
+ok   unbootable other slot: status succeeds exit code
+ok   unbootable other slot: reports state
+ok   unbootable other slot: picks A
+
+== Missing partitions, unavailable state, usage ==
+ok   missing vendor_boot: status exits 3 exit code
+ok   missing vendor_boot: marks MISSING
+ok   missing vendor_boot: explains at end
+ok   missing dtbo: status succeeds exit code
+ok   missing dtbo: optional note
+ok   missing dtbo: Android set still matches
+ok   unavailable state: status succeeds exit code
+ok   unavailable state: says so
+ok   unavailable state: no state-vs lines
+ok   --metadata-dir: status succeeds exit code
+ok   --metadata-dir: state path is the override
+ok   --metadata-dir: occupied read
+ok   unknown option: usage error exit code
+ok   unknown option: mentions --help
+ok   missing --dev-dir: usage error exit code
+ok   bad --slot: usage error exit code
+ok   --help: exit 0 exit code
+ok   --help: prints usage
+ok   --help: says read-only
+
+test-skyward-status: 122 passed, 0 failed
+
+===== test-skyward-store-extract.sh =====
+
+== store extraction fixture ==
+ok   extract: succeeds exit code
+ok   extract: boot.img present
+ok   extract: SHA256SUMS lists boot.img
+ok   extract: boot.img matches store entry
+ok   extract: init_boot.img present
+ok   extract: SHA256SUMS lists init_boot.img
+ok   extract: init_boot.img matches store entry
+ok   extract: vendor_boot.img present
+ok   extract: SHA256SUMS lists vendor_boot.img
+ok   extract: vendor_boot.img matches store entry
+ok   extract: SHA256SUMS verifies
+ok   --from-store: succeeds exit code
+ok   --from-store: boot_a from store
+ok   --from-store: init_boot_a from store
+ok   --from-store: vendor_boot_a from store
+ok   --from-store: dtbo_a untouched (not in store)
+ok   --from-store: reports store use
+ok   --from-store: no host-mutating commands
+ok   extract: bad saved hash refused exit code
+ok   extract: explains mismatch
+ok   extract: bad area header refused exit code
+
+test-skyward-store-extract: 21 passed, 0 failed
+
+===== test-skyward-auto-detect.sh =====
+
+== skyward-store-extract: resolution, validation, legacy ==
+ok   extract: succeeds exit code
+ok   extract: boot.img hash
+ok   extract: init_boot.img hash
+ok   extract: vendor_boot.img hash
+ok   extract: manifest verifies
+ok   resolve: by-partlabel works exit code
+ok   resolve: same boot image
+ok   resolve: sysfs PARTNAME works without by-name exit code
+ok   resolve: same init_boot image
+ok   extract: extents past device refused exit code
+ok   extract: explains extents past device
+ok   extract: area id mismatch refused exit code
+ok   extract: explains area id mismatch
+ok   extract: saved entry = other system refused exit code
+ok   extract: explains saved entry conflict
+ok   extract legacy: succeeds exit code
+ok   extract legacy: boot present
+ok   extract legacy: init_boot present
+ok   extract legacy: no vendor_boot.img
+ok   extract legacy: says no vendor_boot saved
+ok   extract: no host-mutating commands
+
+== auto-detection: Skyward saved set is the default source ==
+ok   auto dry-run: succeeds exit code
+ok   auto dry-run: reports Skyward store source
+ok   auto dry-run: would write boot_a
+ok   auto dry-run: boot_a unchanged
+ok   auto dry-run: dtbo unchanged
+ok   auto dry-run: no host-mutating commands
+ok   auto: succeeds exit code
+ok   auto: reports Skyward store source
+ok   auto: boot_a from Skyward store
+ok   auto: init_boot_a from Skyward store
+ok   auto: vendor_boot_a from Skyward store
+ok   auto: dtbo_a untouched (not in store)
+ok   auto: boot_a is not the bundled stock boot
+ok   auto: state cleared
+ok   auto: saved hashes preserved
+ok   auto: store preserved
+ok   auto: no host-mutating commands
+ok   split extents/entry 1: succeeds exit code
+ok   split extents/entry 1: reports entry 1
+ok   split extents/entry 1: boot_a from store
+ok   split extents/entry 1: init_boot_a from store
+ok   split extents/entry 1: vendor_boot_a from store
+ok   split extents/entry 1: no host-mutating commands
+
+== auto-detection: bundled fallback only when Skyward has no saved set ==
+ok   no [saved]: falls back to bundled exit code
+ok   no [saved]: explains fallback
+ok   no [saved]: uses bundled set
+ok   no [saved]: boot_a from bundled set
+ok   no [saved]: init_boot_a from bundled set
+ok   no [saved]: no host-mutating commands
+ok   no metadata: falls back to bundled exit code
+ok   no metadata: explains fallback
+ok   no metadata: boot_a from bundled set
+ok   no metadata: no host-mutating commands
+
+== auto-detection: advertised but unusable saved sets are refused ==
+ok   corrupt store (magic): refused exit code
+ok   corrupt store (magic): names the store/extract failure
+ok   corrupt store (magic): refuses bundled fallback
+ok   corrupt store (magic): nothing written
+ok   corrupt store (magic): no host-mutating commands
+ok   corrupt store (id): refused exit code
+ok   corrupt store (id): names the store/extract failure
+ok   corrupt store (id): refuses bundled fallback
+ok   corrupt store (id): nothing written
+ok   corrupt store (id): no host-mutating commands
+ok   corrupt store (hash): refused exit code
+ok   corrupt store (hash): names the store/extract failure
+ok   corrupt store (hash): refuses bundled fallback
+ok   corrupt store (hash): nothing written
+ok   corrupt store (hash): no host-mutating commands
+ok   --from-store corrupt: refused exit code
+ok   --from-store corrupt: reports saved set extraction
+ok   --from-store corrupt: nothing written
+ok   missing userdata: refused exit code
+ok   missing userdata: refuses bundled fallback
+ok   missing userdata: nothing written
+ok   --allow-bundled: falls back exit code
+ok   --allow-bundled: says saved set unavailable
+ok   --allow-bundled: uses bundled set
+ok   --allow-bundled: boot_a from bundled set
+ok   --no-store: skips broken store exit code
+ok   --no-store: says skipped
+ok   --no-store: boot_a from bundled set
+ok   store smaller than partition: refused exit code
+ok   store smaller than partition: explains stale state
+ok   store smaller than partition: nothing written
+
+== legacy Skyward store: verify and leave vendor_boot untouched ==
+ok   legacy store: succeeds exit code
+ok   legacy store: reports legacy layout
+ok   legacy store: records vendor_boot left untouched
+ok   legacy store: boot_a from store
+ok   legacy store: init_boot_a from store
+ok   legacy store: vendor_boot_a untouched
+ok   legacy store: dtbo_a untouched
+ok   legacy store: completion says vendor_boot left
+ok   legacy store: no host-mutating commands
+ok   legacy store mismatched vendor_boot: refused exit code
+ok   legacy store mismatched vendor_boot: explains
+ok   legacy store mismatched vendor_boot: nothing written
+
+== custom overlay over the auto-detected store ==
+ok   custom over store: succeeds exit code
+ok   custom over store: base is the Skyward saved set
+ok   custom over store: reports merged custom set
+ok   custom over store: boot_a is custom boot
+ok   custom over store: init_boot_a from Skyward base
+ok   custom over store: vendor_boot_a from Skyward base
+ok   custom over store: dtbo_a untouched
+ok   custom over store: no host-mutating commands
+ok   custom over legacy store: succeeds exit code
+ok   custom over legacy store: boot_a is custom boot
+ok   custom over legacy store: init_boot_a from store
+ok   custom over legacy store: vendor_boot_a untouched
+ok   custom over legacy store: leaves vendor_boot untouched
+ok   fully custom set: succeeds despite broken store exit code
+ok   fully custom set: says no base needed
+ok   fully custom set: boot_a custom
+ok   fully custom set: init_boot_a custom
+ok   fully custom set: vendor_boot_a custom
+ok   fully custom set: dtbo_a untouched
+ok   custom over broken store: refused exit code
+ok   custom over broken store: refuses stock fallback
+ok   custom over broken store: nothing written
+ok   custom over broken store with --allow-bundled: succeeds exit code
+ok   custom over broken store with --allow-bundled: warns
+ok   custom over broken store with --allow-bundled: uses bundled base
+ok   custom over broken store with --allow-bundled: boot_a custom
+ok   custom over broken store with --allow-bundled: init_boot_a bundled
+ok   custom over broken store with --allow-bundled: no host-mutating commands
+ok   --from wins: succeeds exit code
+ok   --from wins: uses requested backup
+ok   --from wins: did not read Skyward store
+ok   --from-store: succeeds exit code
+ok   --from-store: boot_a from store
+ok   --from-store no saved: refused exit code
+ok   --from-store no saved: explains
+ok   --from-store no saved: nothing written
+
+test-skyward-auto-detect: 133 passed, 0 failed
+
+===== test-backup-set.sh =====
+
+== staged Android restore set ==
+ok   backup directory exists
+ok   SHA256SUMS exists
+ok   backup directory file count
+ok   backup directory is sorted/documented set
+ok   SHA256SUMS verifies with sha256sum -c
+ok   sha256sum -c: boot.img OK
+ok   sha256sum -c: init_boot.img OK
+ok   sha256sum -c: vendor_boot.img OK
+ok   sha256sum -c: dtbo.img OK
+ok   SHA256SUMS line count
+ok   SHA256SUMS format (sha256sum default, 4 known names)
+ok   boot.img size
+ok   init_boot.img size
+ok   vendor_boot.img size
+ok   dtbo.img size
+ok   boot.img SHA-256 (payload manifest)
+ok   init_boot.img SHA-256 (payload manifest)
+ok   vendor_boot.img SHA-256 (payload manifest)
+ok   dtbo.img SHA-256 (payload manifest)
+ok   boot.img magic ANDROID!
+ok   init_boot.img magic ANDROID!
+ok   vendor_boot.img magic VNDRBOOT
+ok   dtbo.img magic d7b7ab1e
+ok   boot.img identical to build/los-images/boot.img
+ok   init_boot.img identical to build/los-images/init_boot.img
+ok   vendor_boot.img identical to build/los-images/vendor_boot.img
+ok   dtbo.img identical to build/los-images/dtbo.img
+
+test-backup-set: 27 passed, 0 failed
+
+===== test-real-images.sh =====
+
+== real restore set through a full --dev-dir restore ==
+ok   real restore: succeeds exit code
+ok   real restore: no host-mutating commands
+ok   real restore: no warnings
+ok   real restore: boot_a equals real boot.img
+ok   real restore: init_boot_a equals real init_boot.img
+ok   real restore: vendor_boot_a equals real vendor_boot.img
+ok   real restore: dtbo_a equals real dtbo.img
+ok   real restore: boot_a bytes equal boot.img
+ok   real restore: vendor_boot_a bytes equal vendor_boot.img
+ok   real restore: read-back verified
+ok   real restore: state cleared
+ok   real restore: occupied removed
+ok   real restore: [written] removed
+ok   real restore: [switching] removed
+ok   real restore: saved hashes preserved
+ok   real restore: saved init_boot preserved
+ok   real restore: system id preserved
+ok   real restore: new vendor_boot key preserved
+
+== status after the real restore ==
+ok   real status: succeeds exit code
+ok   real status: no host-mutating commands
+ok   real status: boot marker and match
+ok   real status: boot matches backup
+ok   real status: init_boot matches backup
+ok   real status: init_boot backup match
+ok   real status: vendor_boot marker and match
+ok   real status: vendor_boot backup match
+ok   real status: dtbo marker and match
+ok   real status: overall set matches
+ok   real status: saved vs backup matches
+ok   real status: state and partitions consistent
+ok   real status: occupied absent
+
+== idempotence at real sizes ==
+ok   real idempotence: second run succeeds exit code
+ok   real idempotence: boot already matches
+ok   real idempotence: state already clear
+ok   real idempotence: state unchanged
+
+test-real-images: 35 passed, 0 failed
+
+===== test-erhai-compat-report.sh =====
+ok   synthetic facts generated
+ok   analyzer exit 0
+ok   report.md generated
+ok   report.json generated
+ok   report title
+ok   gap section present
+ok   ubuntu-only section present
+ok   manual section present
+FAIL=1 PARTIAL=2 EXPECTED-PARTIAL=3 MANUAL=1 OK=26 UBUNTU-ONLY=4 EXPECTED-LIMIT=2 OPTIONAL=1
+entries 40
+bad 0
+ok   exact verdict counts
+ok   all 40 matrix entries classified
+ok   no unclassified entries
+ok   brightness FAIL
+ok   gpu PARTIAL
+ok   camera PARTIAL (expected partial, observed fail)
+ok   touch MANUAL
+ok   snap-apps UBUNTU-ONLY even if present
+ok   proximity EXPECTED-LIMIT even if present
+ok   waydroid OPTIONAL
+ok   usb-gadget EXPECTED-PARTIAL
+ok   thermal EXPECTED-PARTIAL
+ok   display OK
+ok   system-update UBUNTU-ONLY
+ok   --fail-on-incompatible exits 2 on FAIL
+ok   quiet run exits 0
+ok   missing facts rejected
+ok   missing matrix rejected
+ok   analyzer --version
+ok   collector --version
+ok   collector --help
+ok   quick host collection exits 0
+ok   collector produced facts.json
+ok   collector produced raw.log
+ok   collector produced tar
+ok   quick facts cover 40 features
+ok   quick facts valid statuses
+ok   analyzer accepts quick facts
+FAIL bt-address fallback missing
+ok   collector invokes analyzer
+ok   gpu matrix documents forky Mesa 26.3+ (no binary patch)
+test-erhai-compat: 38 passed, 1 failed
+
+===== summary =====
+SOME TEST FILES FAILED

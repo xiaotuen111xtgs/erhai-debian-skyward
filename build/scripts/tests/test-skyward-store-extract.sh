@@ -25,7 +25,7 @@ boot = (b'BOOTSTORE' + bytes((i % 251) + 1 for i in range(bs)))[:bs]
 init = (b'INITSTORE' + bytes((i % 241) + 1 for i in range(isz)))[:isz]
 vendor = (b'VNDRSTORE' + bytes((i % 239) + 1 for i in range(vsz)))[:vsz]
 entry_size = bs + isz + vsz
-entry = 2
+entry = 1
 area_off = 1 << 20
 store_size = 4096 + 3 * entry_size
 data = bytearray(area_off + store_size + 4096)
@@ -75,7 +75,7 @@ size = 100000
 extents = [[2097152, 100000]]
 
 [system.set]
-entry = 0
+entry = 2
 boot = "a"
 init_boot = "b"
 vendor_boot = "c"

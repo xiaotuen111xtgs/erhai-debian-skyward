@@ -1,0 +1,1556 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# erhai-camera-diag -- timed log receiver for the rear camera, front camera and
+# rear-flash torch on the OnePlus Pad 2 Pro (erhai) running Debian.
+#
+#   sudo erhai-camera-diag [--target rear|front|flashlight|all] [options]
+#
+# Captures a timed window while the user reproduces the behaviour (opens GNOME
+# Snapshot / Rear Focus Camera / toggles the Quick Settings torch), together
+# with the static camera, PipeWire, xdg-desktop-portal, GNOME Shell, logind and
+# LED state needed to tell which layer is failing.  Writes a bundle to
+# /home/erhai/erhai-camera-diag-<timestamp>/ and a .tar.gz next to it.
+#
+# Read-only: it does not write sysfs, change services, edit configuration or
+# modify the rootfs.  It only reads devices/sysfs/D-Bus/journals and, when
+# asked with --launch, starts the test app for the duration of a phase.
+#
+# See REPORT.md next to this script for the stack analysis and what to send.
+
+set -u
+
+PROG=erhai-camera-diag
+VERSION=1.0
+SAFE_PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+PATH="$SAFE_PATH"
+
+TARGET=all
+DURATION=60
+OUTPUT_ARG=
+USER_ARG=
+LAUNCH=none
+NO_WAIT=0
+LEAD=3
+ALLOW_NONROOT=0
+EXTRA_LOGS=
+TARBALL=
+OUT=
+CMDS=
+FACTS=
+ABORTED=0
+CURRENT_PHASE=
+LAUNCH_WRAP_PID=
+LAUNCH_PIDFILE=
+MON_PID=
+MON_KIND=
+
+# ---------------------------------------------------------------- helpers ----
+say() { printf '%s\n' "$*"; }
+warn() { printf '%s: warning: %s\n' "$PROG" "$*" >&2; }
+die() { printf '%s: %s\n' "$PROG" "$*" >&2; exit 1; }
+have() { command -v "$1" >/dev/null 2>&1; }
+
+usage() {
+	cat <<'EOF'
+Usage: sudo erhai-camera-diag [OPTIONS]
+
+Timed log receiver for the rear camera, front camera and rear-flash torch on
+the OnePlus Pad 2 Pro (erhai) running Debian.  It is read-only apart from
+writing its output bundle and starting the optional test app.
+
+  --target rear|front|flashlight|all
+                        What to capture (default: all = rear, front, flashlight
+                        phases in one bundle).
+  --duration SECONDS    Timed window per phase (default: 60).
+  --output DIR          Bundle directory (default: $HOME/erhai-camera-diag-<ts>,
+                        i.e. /home/erhai/erhai-camera-diag-<ts>).
+  --user USER           Desktop user whose session is captured (default:
+                        auto-detect, preferring erhai / the gnome-shell user).
+  --launch MODE         Start a test app at each relevant window:
+                          none     manual (default)
+                          snapshot GNOME Snapshot with debug logging (-d /
+                                   RUST_LOG=debug) for rear and front
+                          focus    Rear Focus Camera (rear phase only)
+                          front    headless `cam` capture of the front sensor
+                                   (front phase only)
+                        Launched apps are terminated when the window ends.
+  --extra-log FILE      Copy a user-supplied log (e.g. a manual Snapshot
+                        terminal log) into the bundle.  May be repeated; the
+                        file may be created during the run.
+  --no-wait             Do not wait for Enter; start after --lead seconds.
+  --lead SECONDS        Countdown before a phase when not interactive (default 3).
+  --allow-nonroot       Allow running without root.  Kernel/system-journal
+                        probes are then limited; user-session logs still work.
+  -h, --help            Show this help.
+  --version             Print version.
+
+Targets and how to reproduce:
+  rear        Snapshot (rear) then Rear Focus Camera (known-good direct path).
+  front       Snapshot (front) then direct libcamera 0.8 capture of the front
+              sensor: `cam -l`; `cam -c <front-index> -C 10 -F ...` (or
+              --launch front); optional GStreamer gtk4paintablesink preview.
+  flashlight  Quick Settings -> Torch: on, adjust, off; note both LEDs.
+  all         rear -> front -> flashlight, with a prompt between phases.
+
+Output: <DIR>/ plus <DIR>.tar.gz.  Send the .tar.gz (and short notes).
+EOF
+}
+
+now_local() { date '+%Y-%m-%d %H:%M:%S'; }
+now_iso() { date -Is 2>/dev/null || date '+%Y-%m-%dT%H:%M:%S%z'; }
+
+append_fact() {
+	fk=$1
+	shift
+	fv=$(printf '%s' "$*" | tr '\n' ' ' | cut -c1-240)
+	printf '%s=%s\n' "$fk" "$fv" >> "$FACTS"
+}
+
+fact() { grep -m1 "^$1=" "$FACTS" 2>/dev/null | cut -d= -f2-; }
+
+logcmd() { printf '[%s] %s\n' "$(date '+%H:%M:%S')" "$*" >> "$CMDS"; }
+
+on_signal() {
+	ABORTED=1
+	printf '\n%s: interrupted; finalising the bundle...\n' "$PROG" >&2
+}
+
+# --------------------------------------------------------------- arguments ---
+while [ $# -gt 0 ]; do
+	case "$1" in
+	--target) [ $# -ge 2 ] || die "--target needs an argument"; TARGET=$2; shift 2 ;;
+	--target=*) TARGET=${1#*=}; shift ;;
+	--duration) [ $# -ge 2 ] || die "--duration needs an argument"; DURATION=$2; shift 2 ;;
+	--duration=*) DURATION=${1#*=}; shift ;;
+	--output) [ $# -ge 2 ] || die "--output needs an argument"; OUTPUT_ARG=$2; shift 2 ;;
+	--output=*) OUTPUT_ARG=${1#*=}; shift ;;
+	--user) [ $# -ge 2 ] || die "--user needs an argument"; USER_ARG=$2; shift 2 ;;
+	--user=*) USER_ARG=${1#*=}; shift ;;
+	--launch) [ $# -ge 2 ] || die "--launch needs an argument"; LAUNCH=$2; shift 2 ;;
+	--launch=*) LAUNCH=${1#*=}; shift ;;
+	--extra-log) [ $# -ge 2 ] || die "--extra-log needs an argument"; EXTRA_LOGS="${EXTRA_LOGS}${EXTRA_LOGS:+
+}$2"; shift 2 ;;
+	--extra-log=*) EXTRA_LOGS="${EXTRA_LOGS}${EXTRA_LOGS:+
+}${1#*=}"; shift ;;
+	--no-wait) NO_WAIT=1; shift ;;
+	--lead) [ $# -ge 2 ] || die "--lead needs an argument"; LEAD=$2; shift 2 ;;
+	--lead=*) LEAD=${1#*=}; shift ;;
+	--allow-nonroot) ALLOW_NONROOT=1; shift ;;
+	-h|--help) usage; exit 0 ;;
+	--version) printf '%s %s\n' "$PROG" "$VERSION"; exit 0 ;;
+	--) shift; break ;;
+	-*) die "unknown option: $1 (try --help)" ;;
+	*) die "unexpected argument: $1 (try --help)" ;;
+	esac
+done
+
+case "$TARGET" in rear|front|flashlight|all) ;; *) die "invalid --target '$TARGET' (rear|front|flashlight|all)" ;; esac
+case "$LAUNCH" in none|snapshot|focus|front) ;; *) die "invalid --launch '$LAUNCH' (none|snapshot|focus|front)" ;; esac
+case "$DURATION" in ''|*[!0-9]*) die "--duration must be a positive integer" ;; esac
+[ "$DURATION" -ge 1 ] || die "--duration must be >= 1"
+[ "$DURATION" -le 3600 ] || die "--duration must be <= 3600"
+case "$LEAD" in ''|*[!0-9]*) die "--lead must be a non-negative integer" ;; esac
+[ "$LEAD" -le 120 ] || die "--lead must be <= 120"
+case "$LAUNCH:$TARGET" in
+focus:front|focus:flashlight|front:rear|front:flashlight|snapshot:flashlight)
+	die "--launch $LAUNCH does not apply to --target $TARGET" ;;
+esac
+
+AS_ROOT=0
+[ "$(id -u)" = 0 ] && AS_ROOT=1
+if [ "$AS_ROOT" = 0 ] && [ "$ALLOW_NONROOT" = 0 ]; then
+	die "must run as root (sudo sh $PROG ...), or pass --allow-nonroot for limited collection"
+fi
+
+# ------------------------------------------------------- desktop user / env ---
+RUN_USER=
+RUN_UID=
+RUN_GID=
+RUN_HOME=
+RUN_SHELL=/bin/sh
+RUN_XDG=
+RUN_BUS=
+RUN_WAYLAND=
+RUN_DISPLAY=
+RUN_SESSION_TYPE=
+RUN_DESKTOP=GNOME
+
+detect_user() {
+	if [ -n "$USER_ARG" ]; then
+		id -u "$USER_ARG" >/dev/null 2>&1 || die "no such user: $USER_ARG"
+		RUN_USER=$USER_ARG
+	elif [ "$AS_ROOT" = 0 ]; then
+		RUN_USER=$(id -un)
+	else
+		ucand=$(ps -eo user=,comm= 2>/dev/null | awk '$2 ~ /^(gnome-shell|gnome-session)$/ {print $1}' | awk '!seen[$0]++')
+		if [ -n "$ucand" ]; then
+			RUN_USER=$(printf '%s\n' "$ucand" | grep -x erhai 2>/dev/null | head -1)
+			[ -n "$RUN_USER" ] || RUN_USER=$(printf '%s\n' "$ucand" | head -1)
+		fi
+		if [ -z "$RUN_USER" ] && [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ]; then
+			if [ -S "/run/user/$(id -u "$SUDO_USER" 2>/dev/null)/bus" ]; then RUN_USER=$SUDO_USER; fi
+		fi
+		if [ -z "$RUN_USER" ]; then
+			for d in /run/user/[0-9]*; do
+				[ -S "$d/bus" ] || continue
+				u=$(getent passwd "${d##*/}" 2>/dev/null | cut -d: -f1)
+				[ -n "$u" ] && RUN_USER=$u
+			done
+		fi
+		if [ -z "$RUN_USER" ] && id -u erhai >/dev/null 2>&1; then RUN_USER=erhai; fi
+	fi
+}
+detect_user
+if [ "$AS_ROOT" = 0 ] && [ -n "$USER_ARG" ] && [ "$USER_ARG" != "$RUN_USER" ]; then
+	warn "--user $USER_ARG ignored without root; capturing current user $RUN_USER"
+fi
+if [ -n "$RUN_USER" ]; then
+	RUN_UID=$(id -u "$RUN_USER" 2>/dev/null || true)
+	RUN_GID=$(id -g "$RUN_USER" 2>/dev/null || true)
+	RUN_HOME=$(getent passwd "$RUN_USER" 2>/dev/null | cut -d: -f6)
+	RUN_SHELL=$(getent passwd "$RUN_USER" 2>/dev/null | cut -d: -f7)
+	[ -n "$RUN_HOME" ] || RUN_HOME=/home/$RUN_USER
+	[ -n "$RUN_SHELL" ] || RUN_SHELL=/bin/sh
+else
+	warn "no desktop user detected; user-session (PipeWire/portal/GNOME) probes will be skipped"
+fi
+if [ -n "$RUN_UID" ]; then
+	if [ "$AS_ROOT" = 0 ] && [ -n "${XDG_RUNTIME_DIR:-}" ]; then RUN_XDG=$XDG_RUNTIME_DIR; else RUN_XDG=/run/user/$RUN_UID; fi
+	if [ "$AS_ROOT" = 0 ] && [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then RUN_BUS=$DBUS_SESSION_BUS_ADDRESS; else RUN_BUS=unix:path=$RUN_XDG/bus; fi
+	if [ "$AS_ROOT" = 0 ] && [ -n "${WAYLAND_DISPLAY:-}" ]; then RUN_WAYLAND=$WAYLAND_DISPLAY; fi
+	if [ -z "$RUN_WAYLAND" ]; then
+		for w in "$RUN_XDG"/wayland-0 "$RUN_XDG"/wayland-1 "$RUN_XDG"/wayland-2; do
+			[ -S "$w" ] && { RUN_WAYLAND=${w##*/}; break; }
+		done
+	fi
+	if [ "$AS_ROOT" = 0 ] && [ -n "${DISPLAY:-}" ]; then RUN_DISPLAY=$DISPLAY; fi
+	if [ -z "$RUN_DISPLAY" ] && [ -S /tmp/.X11-unix/X0 ]; then RUN_DISPLAY=:0; fi
+	if [ -n "$RUN_WAYLAND" ]; then RUN_SESSION_TYPE=wayland
+	elif [ -n "$RUN_DISPLAY" ]; then RUN_SESSION_TYPE=x11
+	fi
+fi
+if [ "$AS_ROOT" = 0 ]; then
+	[ -n "$RUN_XDG" ] && export XDG_RUNTIME_DIR="$RUN_XDG"
+	[ -n "$RUN_BUS" ] && export DBUS_SESSION_BUS_ADDRESS="$RUN_BUS"
+	[ -n "$RUN_WAYLAND" ] && export WAYLAND_DISPLAY="$RUN_WAYLAND"
+	[ -n "$RUN_DISPLAY" ] && export DISPLAY="$RUN_DISPLAY"
+	[ -n "$RUN_SESSION_TYPE" ] && export XDG_SESSION_TYPE="$RUN_SESSION_TYPE"
+fi
+
+as_user() {
+	[ -n "$RUN_USER" ] || return 127
+	if [ "$AS_ROOT" = 0 ]; then
+		"$@"
+		return $?
+	fi
+	command -v runuser >/dev/null 2>&1 || return 127
+	if [ -n "$RUN_WAYLAND" ] && [ -n "$RUN_DISPLAY" ]; then
+		runuser -u "$RUN_USER" -- env -i PATH="$SAFE_PATH" HOME="$RUN_HOME" USER="$RUN_USER" LOGNAME="$RUN_USER" SHELL="$RUN_SHELL" XDG_RUNTIME_DIR="$RUN_XDG" DBUS_SESSION_BUS_ADDRESS="$RUN_BUS" WAYLAND_DISPLAY="$RUN_WAYLAND" DISPLAY="$RUN_DISPLAY" XDG_SESSION_TYPE="$RUN_SESSION_TYPE" XDG_CURRENT_DESKTOP="$RUN_DESKTOP" LANG=C.UTF-8 LC_ALL=C.UTF-8 "$@"
+	elif [ -n "$RUN_WAYLAND" ]; then
+		runuser -u "$RUN_USER" -- env -i PATH="$SAFE_PATH" HOME="$RUN_HOME" USER="$RUN_USER" LOGNAME="$RUN_USER" SHELL="$RUN_SHELL" XDG_RUNTIME_DIR="$RUN_XDG" DBUS_SESSION_BUS_ADDRESS="$RUN_BUS" WAYLAND_DISPLAY="$RUN_WAYLAND" XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP="$RUN_DESKTOP" LANG=C.UTF-8 LC_ALL=C.UTF-8 "$@"
+	elif [ -n "$RUN_DISPLAY" ]; then
+		runuser -u "$RUN_USER" -- env -i PATH="$SAFE_PATH" HOME="$RUN_HOME" USER="$RUN_USER" LOGNAME="$RUN_USER" SHELL="$RUN_SHELL" XDG_RUNTIME_DIR="$RUN_XDG" DBUS_SESSION_BUS_ADDRESS="$RUN_BUS" DISPLAY="$RUN_DISPLAY" XDG_SESSION_TYPE=x11 XDG_CURRENT_DESKTOP="$RUN_DESKTOP" LANG=C.UTF-8 LC_ALL=C.UTF-8 "$@"
+	else
+		runuser -u "$RUN_USER" -- env -i PATH="$SAFE_PATH" HOME="$RUN_HOME" USER="$RUN_USER" LOGNAME="$RUN_USER" SHELL="$RUN_SHELL" XDG_RUNTIME_DIR="$RUN_XDG" DBUS_SESSION_BUS_ADDRESS="$RUN_BUS" XDG_CURRENT_DESKTOP="$RUN_DESKTOP" LANG=C.UTF-8 LC_ALL=C.UTF-8 "$@"
+	fi
+}
+
+# ----------------------------------------------------------- capture helpers ---
+# cap_root FILE TIMEOUT CMD...
+cap_root() {
+	cf=$1; ct=$2; shift 2
+	{
+		printf '\n===== $ %s =====\n' "$*"
+		logcmd "root: $*"
+	} >> "$cf"
+	if [ "$ct" = 0 ]; then "$@" >> "$cf" 2>&1
+	else timeout "$ct" "$@" >> "$cf" 2>&1; fi
+	printf '[exit %s]\n' "$?" >> "$cf"
+}
+# cap_root_sh FILE TIMEOUT SHELLCODE
+cap_root_sh() {
+	cf=$1; ct=$2; cc=$3
+	{
+		printf '\n===== $ sh -c %s =====\n' "$cc"
+		logcmd "root sh: $cc"
+	} >> "$cf"
+	if [ "$ct" = 0 ]; then sh -c "$cc" >> "$cf" 2>&1
+	else timeout "$ct" sh -c "$cc" >> "$cf" 2>&1; fi
+	printf '[exit %s]\n' "$?" >> "$cf"
+}
+# cap_user FILE TIMEOUT CMD...
+cap_user() {
+	cf=$1; ct=$2; shift 2
+	{
+		printf '\n===== $ (as %s) %s =====\n' "${RUN_USER:-?}" "$*"
+		logcmd "user ${RUN_USER:-?}: $*"
+	} >> "$cf"
+	if [ -z "$RUN_USER" ]; then printf '(no desktop user detected; skipped)\n' >> "$cf"; return 0; fi
+	if [ "$ct" = 0 ]; then as_user "$@" >> "$cf" 2>&1
+	else as_user timeout "$ct" "$@" >> "$cf" 2>&1; fi
+	printf '[exit %s]\n' "$?" >> "$cf"
+}
+# cap_user_sh FILE TIMEOUT SHELLCODE
+cap_user_sh() {
+	cf=$1; ct=$2; cc=$3
+	{
+		printf '\n===== $ (as %s) sh -c %s =====\n' "${RUN_USER:-?}" "$cc"
+		logcmd "user ${RUN_USER:-?} sh: $cc"
+	} >> "$cf"
+	if [ -z "$RUN_USER" ]; then printf '(no desktop user detected; skipped)\n' >> "$cf"; return 0; fi
+	if [ "$ct" = 0 ]; then as_user sh -c "$cc" >> "$cf" 2>&1
+	else as_user timeout "$ct" sh -c "$cc" >> "$cf" 2>&1; fi
+	printf '[exit %s]\n' "$?" >> "$cf"
+}
+# raw_user FILE TIMEOUT CMD... (no header in FILE; stderr -> FILE.err)
+raw_user() {
+	rf=$1; rt=$2; shift 2
+	logcmd "user ${RUN_USER:-?} (raw): $*"
+	if [ -z "$RUN_USER" ]; then printf '(no desktop user detected; skipped)\n' > "$rf"; return 0; fi
+	if [ "$rt" = 0 ]; then as_user "$@" > "$rf" 2> "$rf.err"
+	else as_user timeout "$rt" "$@" > "$rf" 2> "$rf.err"; fi
+}
+
+oneline() { tr '\n' ' ' | cut -c1-240; }
+
+# ------------------------------------------------------------------ output ---
+TS=$(date +%Y%m%d-%H%M%S)
+if [ -n "$OUTPUT_ARG" ]; then
+	OUT=${OUTPUT_ARG%/}
+else
+	base=
+	if [ -n "$RUN_HOME" ] && [ -d "$RUN_HOME" ] && [ -w "$RUN_HOME" ]; then base=$RUN_HOME
+	elif [ -d /home/erhai ] && [ -w /home/erhai ]; then base=/home/erhai
+	elif [ -n "${HOME:-}" ] && [ -d "$HOME" ] && [ -w "$HOME" ]; then base=$HOME
+	else base=/tmp; fi
+	OUT="$base/erhai-camera-diag-$TS"
+fi
+[ -n "$OUT" ] || die "empty output path"
+[ -e "$OUT" ] && die "output path already exists: $OUT"
+mkdir -p "$OUT/preflight/camera" "$OUT/preflight/portal" "$OUT/preflight/gnome" "$OUT/preflight/flashlight" "$OUT/window" "$OUT/tools" || die "cannot create $OUT"
+CMDS="$OUT/commands.log"
+FACTS="$OUT/facts.txt"
+: > "$CMDS"
+: > "$FACTS"
+TARBALL="${OUT%/}.tar.gz"
+[ -e "$TARBALL" ] && TARBALL="${OUT%/}-$TS.tar.gz"
+if [ "$AS_ROOT" = 1 ] && [ -n "$RUN_UID" ]; then
+	chown -R "$RUN_UID:$RUN_GID" "$OUT" 2>/dev/null || true
+fi
+cp "$0" "$OUT/tools/erhai-camera-diag" 2>/dev/null || true
+chmod 0644 "$OUT/tools/erhai-camera-diag" 2>/dev/null || true
+
+trap 'on_signal' INT TERM HUP
+
+append_fact "tool_version" "$VERSION"
+append_fact "date" "$(now_iso)"
+append_fact "target" "$TARGET"
+append_fact "duration_per_phase" "$DURATION"
+append_fact "launch" "$LAUNCH"
+append_fact "root" "$AS_ROOT"
+append_fact "user" "${RUN_USER:-none}"
+append_fact "uid" "${RUN_UID:-none}"
+append_fact "wayland_display" "${RUN_WAYLAND:-none}"
+append_fact "display" "${RUN_DISPLAY:-none}"
+append_fact "session_type" "${RUN_SESSION_TYPE:-none}"
+
+say "$PROG $VERSION: target=$TARGET duration=${DURATION}s per phase launch=$LAUNCH"
+say "bundle: $OUT"
+
+# ------------------------------------------------------------- identity ------
+collect_identity() {
+	f="$OUT/preflight/identity.txt"
+	{
+		echo "erhai-camera-diag $VERSION"
+		printf 'date: %s\n' "$(now_iso)"
+		printf 'target: %s  duration: %ss/phase  launch: %s\n' "$TARGET" "$DURATION" "$LAUNCH"
+		printf 'root: %s  desktop user: %s (uid %s)\n' "$AS_ROOT" "${RUN_USER:-none}" "${RUN_UID:-none}"
+		printf 'user home: %s  xdg runtime: %s  bus: %s\n' "${RUN_HOME:-}" "${RUN_XDG:-}" "${RUN_BUS:-}"
+		printf 'wayland: %s  display: %s  session type: %s\n' "${RUN_WAYLAND:-}" "${RUN_DISPLAY:-}" "${RUN_SESSION_TYPE:-}"
+		echo
+		uname -a 2>&1 || true
+		[ -r /etc/os-release ] && { echo '--- /etc/os-release ---'; cat /etc/os-release; }
+		[ -r /proc/cmdline ] && { echo '--- /proc/cmdline ---'; cat /proc/cmdline; echo; }
+		[ -r /proc/device-tree/model ] && { printf 'model: '; tr -d '\0' < /proc/device-tree/model; echo; }
+		[ -r /proc/device-tree/compatible ] && { printf 'compatible: '; tr '\0' ' ' < /proc/device-tree/compatible; echo; }
+		[ -r /proc/sys/kernel/random/boot_id ] && { printf 'boot_id: '; cat /proc/sys/kernel/random/boot_id; }
+		printf 'uptime: '; cat /proc/uptime 2>/dev/null || true
+		[ -r /etc/debian_version ] && { printf 'debian_version: '; cat /etc/debian_version; }
+		echo '--- kernel command line / build ---'
+		grep -m1 '^Linux version' /proc/version 2>/dev/null || true
+	} > "$f" 2>&1
+}
+collect_identity
+
+collect_packages() {
+	f="$OUT/preflight/packages.txt"
+	{
+		echo '=== package versions (camera / pipewire / portal / GNOME / torch) ==='
+		if have dpkg-query; then
+			dpkg-query -W -f='${Package} ${Version}\n' 2>/dev/null | grep -E '^(libcamera|gstreamer1\.0|pipewire|libpipewire|libspa|wireplumber|gnome-snapshot|gnome-shell|xdg-desktop-portal|xdg-permission-store|erhai|libportal|python3-gst|gir1\.2-(gst|gstreamer)|v4l-utils|systemd|libgstreamer|gir1\.2-glib|python3-gi|dconf|libglib2\.0-bin)' | sort || true
+		else
+			echo '(dpkg-query not available)'
+		fi
+		echo
+		echo '=== tool locations ==='
+		for c in cam libcamera-hello qcam gst-inspect-1.0 gst-launch-1.0 gst-device-monitor-1.0 v4l2-ctl media-ctl pw-dump pw-cli wpctl pipewire wireplumber gdbus busctl dbus-monitor journalctl systemctl loginctl gnome-extensions gsettings dconf python3 snapshot runuser timeout tar; do
+			printf '%-22s %s\n' "$c" "$(command -v "$c" 2>/dev/null || echo MISSING)"
+		done
+		echo
+		echo '=== versions ==='
+		for c in cam gst-inspect-1.0 gst-launch-1.0 v4l2-ctl media-ctl pipewire wireplumber wpctl python3 gnome-shell systemd; do
+			if have "$c"; then
+				printf '\n$ %s --version\n' "$c"
+				timeout 8 "$c" --version 2>&1 | head -5 || true
+			fi
+		done
+		if have gst-inspect-1.0; then
+			printf '\n$ gst-inspect-1.0 --version\n'
+			timeout 8 gst-inspect-1.0 --version 2>&1 | head -5 || true
+		fi
+		echo
+		echo '=== gstreamer pipewire plugin features ==='
+		if have gst-inspect-1.0; then
+			timeout 15 gst-inspect-1.0 pipewire 2>&1 | grep -iE 'Plugin Details|Filename|Version|pipewire(deviceprovider|src|sink)|device providers|^ *\+--|Name ' | head -30 || true
+		fi
+	} > "$f" 2>&1
+}
+collect_packages
+
+collect_user_session() {
+	f="$OUT/preflight/user-session.txt"
+	{
+		echo '=== user / session ==='
+		id 2>&1 || true
+		if [ -n "$RUN_USER" ]; then
+			id "$RUN_USER" 2>&1 || true
+			getent passwd "$RUN_USER" 2>&1 || true
+			groups "$RUN_USER" 2>&1 || true
+		fi
+		echo
+		echo '=== processes (camera / pipewire / portal / GNOME Shell / logind) ==='
+		ps -eo pid,ppid,uid,user,lstart,comm,args 2>/dev/null | grep -iE 'gnome-shell|gnome-session|pipewire|wireplumber|xdg-desktop-portal|xdg-permission-store|snapshot|erhai-focus-camera|focus-camera|systemd-logind' | grep -v 'grep -iE' | head -80 || true
+		echo
+		echo '=== active sessions ==='
+		if have loginctl; then
+			loginctl list-sessions --no-legend 2>&1 || true
+			sids=$(loginctl list-sessions --no-legend 2>/dev/null | awk '{print $1}')
+			for sid in $sids; do
+				echo "--- session $sid ---"
+				loginctl show-session "$sid" -p Id -p User -p Name -p Seat -p Type -p State -p Active -p Remote -p Leader -p Display -p Service 2>&1 || true
+			done
+			if [ -n "$RUN_USER" ]; then
+				echo "--- user $RUN_USER ---"
+				loginctl show-user "$RUN_USER" -p UID -p Name -p State -p Linger -p Sessions -p Display 2>&1 || true
+			fi
+		fi
+		echo
+		echo '=== uptime / boot ==='
+		uptime 2>&1 || true
+		cat /proc/uptime 2>/dev/null || true
+	} > "$f" 2>&1
+	logcmd "collected user/session info"
+}
+collect_user_session
+
+collect_dmesg_and_kernel() {
+	f="$OUT/preflight/dmesg-full.txt"
+	{
+		date
+		if have dmesg; then
+			dmesg --time-format iso 2>&1 || dmesg -T 2>&1 || dmesg 2>&1 || true
+		else
+			echo '(dmesg not installed)'
+		fi
+	} > "$f" 2>&1
+	if [ "$AS_ROOT" = 1 ] && have journalctl; then
+		timeout 25 journalctl -k -b --no-pager > "$OUT/preflight/kernel-boot.txt" 2>&1 || true
+	else
+		printf '(journalctl kernel log requires root)\n' > "$OUT/preflight/kernel-boot.txt"
+	fi
+	f2="$OUT/preflight/camera/kernel-modules.txt"
+	{
+		echo '=== loaded camera / flash / video modules ==='
+		lsmod 2>/dev/null | grep -iE 'camss|sc1300|sc820|cn3927|v4l2|led.*flash|led_class_flash|pm8550|spmi|videodev|mc ' || true
+		echo
+		echo '=== modinfo ==='
+		for m in qcom_camss sc1300cs sc820cs cn3927 leds_qcom_flash v4l2_flash_led_class led_class_flash; do
+			if have modinfo; then
+				printf '\n--- %s ---\n' "$m"
+				modinfo "$m" 2>&1 | grep -E '^(filename|description|license|alias|name|depends|vermagic):' || true
+			fi
+		done
+		echo
+		echo '=== kernel config (if exposed) ==='
+		if [ -r /proc/config.gz ]; then
+			zcat /proc/config.gz 2>/dev/null | grep -E 'VIDEO_QCOM_CAMSS|VIDEO_SC1300|VIDEO_SC820|CN3927|LEDS_QCOM_FLASH|V4L2_FLASH_LED_CLASS|MEDIA_CONTROLLER' || true
+		else
+			echo '(no /proc/config.gz)'
+		fi
+		echo
+		echo '=== dmesg camera / flash lines ==='
+		dmesg --time-format iso 2>/dev/null | grep -iE 'camss|csiphy|cci|vfe|sc1300|sc820|cn3927|camera|isp|v4l2|media|flash|leds|pm8550|spmi' | tail -200 || true
+		echo
+		echo '=== journalctl -k camera / flash lines ==='
+		if [ "$AS_ROOT" = 1 ] && have journalctl; then
+			journalctl -k -b --no-pager 2>/dev/null | grep -iE 'camss|csiphy|cci|vfe|sc1300|sc820|cn3927|camera|isp|v4l2|media|flash|leds|pm8550|spmi' | tail -200 || true
+		fi
+	} > "$f2" 2>&1
+	# facts
+	cs=$(grep -c 'csiphy 4 init fail' "$OUT/preflight/dmesg-full.txt" 2>/dev/null || true)
+	append_fact "csiphy4_init_fail_count" "${cs:-0}"
+	for pair in qcom_camss:qcom-camss sc1300cs:sc1300cs sc820cs:sc820cs cn3927:cn3927 leds_qcom_flash:leds-qcom-flash; do
+		key=${pair%%:*}; mod=${pair##*:}
+		if grep -q "^$mod " "$f2" 2>/dev/null; then append_fact "module_$key" loaded
+		else append_fact "module_$key" absent; fi
+	done
+}
+collect_dmesg_and_kernel
+
+# ------------------------------------------------------------ camera static ---
+CAM_COUNT=
+CAM_REAR_INDEX=
+CAM_FRONT_INDEX=
+CAM_REAR_ID=
+CAM_FRONT_ID=
+
+collect_camera_static() {
+	C="$OUT/preflight/camera"
+	mkdir -p "$C" "$OUT/preflight/portal" "$OUT/preflight/gnome"
+
+	# devices
+	cap_root_sh "$C/devices.txt" 10 '
+echo "--- /dev/video*, /dev/media*, /dev/v4l-subdev* ---"
+ls -l /dev/video* /dev/media* /dev/v4l-subdev* 2>&1
+echo "--- /sys/class/video4linux ---"
+for d in /sys/class/video4linux/*; do
+  [ -e "$d" ] || continue
+  printf "%s name=" "${d##*/}"
+  cat "$d/name" 2>/dev/null || true
+  printf "  driver="; readlink -f "$d/device/driver" 2>/dev/null || true
+done
+echo "--- /sys/class/leds ---"
+ls -l /sys/class/leds 2>&1 || true
+'
+	cap_root "$C/v4l2-devices.txt" 15 v4l2-ctl --list-devices
+	cap_root_sh "$C/media-topology.txt" 15 '
+media-ctl --version 2>&1 || true
+for d in /dev/media*; do
+  [ -e "$d" ] || continue
+  echo "===== $d ====="
+  media-ctl -d "$d" -p 2>&1 || true
+done
+'
+
+	# direct libcamera 0.8 / cam CLI
+	{
+		printf '\n===== $ cam --version =====\n'
+		have cam && timeout 10 cam --version 2>&1 || echo '(cam not installed)'
+	} > "$C/cam-list.txt"
+	if have cam; then
+		cap_root "$C/cam-list.txt" 25 cam -l
+	elif have libcamera-hello; then
+		cap_root "$C/cam-list.txt" 25 libcamera-hello --list-cameras
+	else
+		printf '\n(cam and libcamera-hello not installed)\n' >> "$C/cam-list.txt"
+	fi
+	append_fact "cam_present" "$(have cam && echo yes || echo no)"
+	CAM_COUNT=$(grep -cE '^[0-9]+: ' "$C/cam-list.txt" 2>/dev/null || true)
+	CAM_COUNT=${CAM_COUNT:-0}
+	rear_line=$(grep -iE '^[0-9]+: .*(back camera|camera@36|cci@|sc1300)' "$C/cam-list.txt" 2>/dev/null | head -1 || true)
+	front_line=$(grep -iE '^[0-9]+: .*(front camera|camera@10|i2c@884000|geniqup|sc820)' "$C/cam-list.txt" 2>/dev/null | head -1 || true)
+	CAM_REAR_INDEX=$(printf '%s\n' "$rear_line" | sed -n 's/^\([0-9][0-9]*\):.*/\1/p' | head -1)
+	CAM_REAR_ID=$(printf '%s\n' "$rear_line" | sed -n 's/.*(\(.*\)).*/\1/p' | head -1)
+	CAM_FRONT_INDEX=$(printf '%s\n' "$front_line" | sed -n 's/^\([0-9][0-9]*\):.*/\1/p' | head -1)
+	CAM_FRONT_ID=$(printf '%s\n' "$front_line" | sed -n 's/.*(\(.*\)).*/\1/p' | head -1)
+	append_fact "cam_list_count" "$CAM_COUNT"
+	append_fact "cam_rear_index" "${CAM_REAR_INDEX:-unknown}"
+	append_fact "cam_front_index" "${CAM_FRONT_INDEX:-unknown}"
+	append_fact "cam_rear_id" "${CAM_REAR_ID:-unknown}"
+	append_fact "cam_front_id" "${CAM_FRONT_ID:-unknown}"
+
+	# libcamera / IPA layout
+	cap_root_sh "$C/libcamera-stack.txt" 20 '
+echo "=== libcamera shared libraries ==="
+ls -l /usr/lib/*/libcamera.so.* /usr/lib/*/libcamera-base.so.* 2>&1 || true
+echo "=== IPA modules ==="
+ls -l /usr/lib/*/libcamera/ipa/ 2>&1 || true
+echo "=== IPA proxies ==="
+ls -l /usr/libexec/*/libcamera/ 2>&1 || true
+echo "=== tuning YAMLs ==="
+ls -l /usr/share/libcamera/ipa/simple /usr/share/libcamera/ipa/softisp 2>&1 || true
+echo "=== soft/simple IPA names anywhere ==="
+find /usr/lib /usr/libexec /usr/share/libcamera -name "ipa_soft*" -o -name "*soft*ipa*proxy*" -o -name "soft_ipa_proxy" 2>/dev/null || true
+echo "=== NEEDED (ldd) ==="
+for f in /usr/lib/*/spa-0.2/libcamera/libspa-libcamera.so /usr/lib/*/gstreamer-1.0/libgstlibcamera.so /usr/lib/*/libcamera/ipa/ipa_soft*.so; do
+  [ -e "$f" ] || continue
+  echo "--- $f"
+  ldd "$f" 2>&1 | grep -E "libcamera|not found" || true
+done
+echo "=== erhai YAML contents ==="
+for f in /usr/share/libcamera/ipa/simple/sc1300cs.yaml /usr/share/libcamera/ipa/simple/sc820cs.yaml /usr/share/libcamera/ipa/softisp/sc1300cs.yaml /usr/share/libcamera/ipa/softisp/sc820cs.yaml; do
+  [ -f "$f" ] || continue
+  echo "--- $f"
+  head -30 "$f"
+done
+'
+	for ipaf in ipa_soft_simple.so soft_ipa_proxy ipa_softisp.so softisp_ipa_proxy; do
+		if find /usr/lib /usr/libexec -name "$ipaf" 2>/dev/null | grep -q .; then
+			append_fact "ipa_file_${ipaf%.so}" present
+		else
+			append_fact "ipa_file_${ipaf%.so}" absent
+		fi
+	done
+	for y in simple/sc1300cs simple/sc820cs softisp/sc1300cs softisp/sc820cs; do
+		key=$(printf '%s' "$y" | tr '/' '_')
+		if [ -f "/usr/share/libcamera/ipa/$y.yaml" ]; then append_fact "yaml_$key" present; else append_fact "yaml_$key" absent; fi
+	done
+	for lib in /usr/lib/*/spa-0.2/libcamera/libspa-libcamera.so /usr/lib/*/gstreamer-1.0/libgstlibcamera.so /usr/lib/*/libcamera/ipa/ipa_soft*.so; do
+		[ -e "$lib" ] || continue
+		key=$(basename "$lib" | tr -c 'A-Za-z0-9' '_')
+		val=$(ldd "$lib" 2>/dev/null | grep -o 'libcamera[^ ]*' | sort -u | tr '\n' ' ')
+		append_fact "needed_$key" "${val:-unknown}"
+	done
+
+	# gstreamer
+	{
+		printf '\n===== $ gst-inspect-1.0 --version =====\n'
+		timeout 10 gst-inspect-1.0 --version 2>&1 || true
+	} > "$C/gst-version.txt"
+	for el in libcamerasrc pipewiresrc pipewire gtk4paintablesink; do
+		f="$C/gst-inspect-$el.txt"
+		if have gst-inspect-1.0; then
+			cap_root "$f" 20 gst-inspect-1.0 "$el"
+		else
+			printf '(gst-inspect-1.0 not installed)\n' > "$f"
+		fi
+	done
+	if grep -q 'camera-name' "$C/gst-inspect-libcamerasrc.txt" 2>/dev/null; then append_fact "gst_libcamerasrc" present; else append_fact "gst_libcamerasrc" absent; fi
+	if grep -q 'pipewiredeviceprovider' "$C/gst-inspect-pipewire.txt" 2>/dev/null; then append_fact "gst_pipewiredeviceprovider" present; else append_fact "gst_pipewiredeviceprovider" absent; fi
+	if grep -q 'Factory Details' "$C/gst-inspect-pipewiresrc.txt" 2>/dev/null; then append_fact "gst_pipewiresrc" present; else append_fact "gst_pipewiresrc" absent; fi
+	if grep -q 'Factory Details' "$C/gst-inspect-gtk4paintablesink.txt" 2>/dev/null; then append_fact "gst_gtk4paintablesink" present; else append_fact "gst_gtk4paintablesink" absent; fi
+
+	# Gst device monitor probe (gst-device-monitor-1.0 or Python Gst.DeviceMonitor)
+	cat > "$OUT/tools/gst-device-monitor.py" <<'PYEOF'
+#!/usr/bin/env python3
+# Read-only GStreamer device probe for erhai-camera-diag.
+# Lists DeviceProviderFactory availability and Video/Source devices on the
+# normal (non-portal) PipeWire connection.  This is the same enumerator the
+# upstream camera-portal reports used to show that PipeWire sees cameras while
+# the portal file descriptor does not.
+import sys
+
+try:
+    import gi
+    gi.require_version('Gst', '1.0')
+    from gi.repository import Gst
+except Exception as exc:  # pragma: no cover - depends on target packages
+    print('IMPORT FAIL (python3-gi / python3-gst-1.0 / gir1.2-gstreamer-1.0): %s' % exc)
+    sys.exit(0)
+
+try:
+    Gst.init(None)
+except Exception as exc:
+    print('Gst.init FAIL: %s' % exc)
+    sys.exit(0)
+
+for name in ('pipewiredeviceprovider', 'v4l2deviceprovider'):
+    factory = Gst.DeviceProviderFactory.find(name)
+    print('provider_factory %s: %s' % (name, factory.get_name() if factory else 'MISSING'))
+
+monitor = Gst.DeviceMonitor.new()
+monitor.add_filter('Video/Source', Gst.Caps.new_empty())
+try:
+    monitor.start()
+    devices = monitor.get_devices()
+    print('device_count: %d' % len(devices))
+    for device in devices:
+        print('device: %s | class=%s | name=%s' % (
+            device.get_display_name(), device.get_device_class(), device.get_name()))
+        props = device.get_properties()
+        if props:
+            for key, value in props:
+                print('  %s=%s' % (key, value))
+        caps = device.get_caps()
+        if caps is not None:
+            print('  caps=%s' % caps.to_string())
+except Exception as exc:
+    print('device monitor error: %s' % exc)
+finally:
+    try:
+        monitor.stop()
+    except Exception:
+        pass
+PYEOF
+	chmod 0644 "$OUT/tools/gst-device-monitor.py"
+	if [ -n "$RUN_USER" ]; then
+		chown "$RUN_UID:$RUN_GID" "$OUT/tools/gst-device-monitor.py" 2>/dev/null || true
+	fi
+	f="$C/gst-device-monitor.txt"
+	if have gst-device-monitor-1.0; then
+		cap_user "$f" 15 gst-device-monitor-1.0 Video/Source
+	elif have python3; then
+		printf '\n===== $ python3 gst-device-monitor.py (Gst.DeviceMonitor, normal PipeWire connection) =====\n' > "$f"
+		logcmd "user ${RUN_USER:-?}: python3 gst-device-monitor.py"
+		if [ -n "$RUN_USER" ]; then as_user timeout 18 python3 "$OUT/tools/gst-device-monitor.py" >> "$f" 2>&1 || true
+		else timeout 18 python3 "$OUT/tools/gst-device-monitor.py" >> "$f" 2>&1 || true; fi
+	else
+		printf '(gst-device-monitor-1.0 and python3 not installed)\n' > "$f"
+	fi
+	gc=$(grep -c '^device:' "$f" 2>/dev/null || true)
+	append_fact "gst_device_count" "${gc:-0}"
+	if grep -q 'provider_factory pipewiredeviceprovider: pipewiredeviceprovider' "$f" 2>/dev/null; then append_fact "gst_python_provider_factory" present; fi
+
+	# PipeWire state
+	P="$OUT/preflight/pw"
+	mkdir -p "$P"
+	cap_user "$P/wpctl-status.txt" 15 wpctl status
+	cap_user "$P/pw-versions.txt" 15 sh -c 'pipewire --version 2>&1; wireplumber --version 2>&1; wpctl --version 2>&1; pactl --version 2>&1 || echo "(pactl not installed)"'
+	cap_user "$P/pactl.txt" 10 sh -c 'pactl info 2>&1; echo ---; pactl list short sources 2>&1; echo ---; pactl list short sinks 2>&1' || true
+	raw_user "$P/pw-dump.json" 15 pw-dump
+	{
+		echo '=== PipeWire video/camera nodes from pw-dump (normal connection) ==='
+		if [ -s "$P/pw-dump.json" ] && have python3; then
+			python3 - "$P/pw-dump.json" <<'PYEOF2'
+import json, sys
+try:
+    data = json.load(open(sys.argv[1]))
+except Exception as exc:
+    print('pw-dump parse error: %s' % exc)
+    raise SystemExit(0)
+nodes = []
+for obj in data:
+    if obj.get('type') != 'PipeWire:Interface:Node':
+        continue
+    info = obj.get('info') or {}
+    props = info.get('props') or {}
+    mc = props.get('media.class') or ''
+    mr = props.get('media.role') or ''
+    da = props.get('device.api') or ''
+    nn = props.get('node.name') or ''
+    if mr == 'Camera' or mc == 'Video/Source' or da == 'libcamera' or 'libcamera' in nn:
+        nodes.append((obj.get('id'), props))
+print('camera_nodes: %d' % len(nodes))
+for nid, props in nodes:
+    print('--- node id=%s ---' % nid)
+    for key in ('node.name', 'node.description', 'media.class', 'media.role',
+                'device.api', 'device.name', 'device.description', 'device.devids',
+                'api.libcamera.location', 'api.libcamera.model', 'factory.name',
+                'object.path', 'object.serial'):
+        if key in props:
+            print('  %s=%s' % (key, props[key]))
+PYEOF2
+		else
+			echo '(pw-dump unavailable or python3 missing)'
+		fi
+	} > "$P/pipewire-camera-nodes.txt" 2>&1
+	pcn=$(grep -m1 '^camera_nodes:' "$P/pipewire-camera-nodes.txt" 2>/dev/null | awk '{print $2}')
+	append_fact "pipewire_camera_nodes_preflight" "${pcn:-unknown}"
+	cap_user_sh "$P/units.txt" 20 'systemctl --user status --no-pager -l pipewire.service wireplumber.service pipewire-pulse.service 2>&1 || true'
+	cap_user_sh "$P/processes.txt" 10 'ps -eo pid,ppid,uid,lstart,comm,args | grep -iE "pipewire|wireplumber|snapshot|portal" | grep -v "grep -iE" || true'
+
+	# portal / service order and D-Bus state
+	collect_service_order "$OUT/preflight/portal/service-start-order-before.txt" before_portal
+	cap_user "$OUT/preflight/portal/IsCameraPresent-before.txt" 15 gdbus call --session --dest org.freedesktop.portal.Desktop --object-path /org/freedesktop/portal/desktop --method org.freedesktop.DBus.Properties.Get org.freedesktop.portal.Camera IsCameraPresent
+	collect_service_order "$OUT/preflight/portal/service-start-order-after-query.txt" after_portal_query
+	pv=$(extract_present "$OUT/preflight/portal/IsCameraPresent-before.txt")
+	append_fact "is_camera_present_before" "$pv"
+	cap_user "$OUT/preflight/portal/dbus-camera-getall.txt" 15 gdbus call --session --dest org.freedesktop.portal.Desktop --object-path /org/freedesktop/portal/desktop --method org.freedesktop.DBus.Properties.GetAll org.freedesktop.portal.Camera
+	cap_user "$OUT/preflight/portal/dbus-introspect.txt" 15 gdbus introspect --session --dest org.freedesktop.portal.Desktop --object-path /org/freedesktop/portal/desktop
+	cap_user "$OUT/preflight/portal/permission-store-lookup.txt" 15 gdbus call --session --dest org.freedesktop.impl.portal.PermissionStore --object-path /org/freedesktop/impl/portal/PermissionStore --method org.freedesktop.impl.portal.PermissionStore.Lookup devices camera
+	cap_user "$OUT/preflight/portal/lockdown-disable-camera.txt" 15 gdbus call --session --dest org.freedesktop.impl.portal.desktop.gnome --object-path /org/freedesktop/portal/desktop --method org.freedesktop.DBus.Properties.Get org.freedesktop.impl.portal.Lockdown disable-camera
+	cap_user_sh "$OUT/preflight/portal/portal-units.txt" 20 'systemctl --user status --no-pager -l xdg-desktop-portal.service xdg-desktop-portal-gnome.service xdg-permission-store.service 2>&1 || true'
+	cap_user_sh "$OUT/preflight/portal/bus-names.txt" 15 'busctl --user list 2>&1 | grep -iE "portal|pipewire|wireplumber|login1" || true'
+	cap_user_sh "$OUT/preflight/portal/host-registry.txt" 15 'gdbus introspect --session --dest org.freedesktop.portal.Desktop --object-path /org/freedesktop/portal/desktop 2>&1 | grep -iE "Registry|Camera|IsCameraPresent" || true'
+
+	collect_gnome_static
+}
+extract_present() {
+	# extract <true>/<false> from a gdbus IsCameraPresent output file
+	if grep -q '(<true>,)' "$1" 2>/dev/null; then echo true
+	elif grep -q '(<false>,)' "$1" 2>/dev/null; then echo false
+	elif grep -qi 'Camera access disabled' "$1" 2>/dev/null; then echo disabled
+	elif grep -qi 'error\|failed\|not permitted\|No such' "$1" 2>/dev/null; then echo error
+	else echo unknown; fi
+}
+
+collect_service_order() {
+	sf=$1; suffix=$2
+	{
+		echo "=== user service active timestamps ($suffix) ==="
+		printf 'collected_at: %s\n' "$(now_iso)"
+		if [ -n "$RUN_USER" ]; then
+			for u in pipewire.service wireplumber.service pipewire-pulse.service xdg-desktop-portal.service xdg-desktop-portal-gnome.service xdg-permission-store.service; do
+				printf '\n--- %s ---\n' "$u"
+				as_user timeout 10 systemctl --user show -p Id -p ActiveState -p SubState -p ActiveEnterTimestamp -p ActiveEnterTimestampMonotonic -p ExecMainStartTimestamp -p FragmentPath "$u" 2>&1 || true
+			done
+			# discover the GNOME Shell unit (name varies with GNOME version)
+			su=$(as_user timeout 10 systemctl --user list-units --all --plain --no-legend 2>/dev/null | awk '$1 ~ /(org\.gnome\.Shell|gnome-shell)/ {print $1}' | head -1 || true)
+			if [ -n "$su" ]; then
+				printf '\n--- %s ---\n' "$su"
+				as_user timeout 10 systemctl --user show -p Id -p ActiveState -p SubState -p ActiveEnterTimestamp -p ActiveEnterTimestampMonotonic "$su" 2>&1 || true
+			fi
+		else
+			echo '(no desktop user)'
+		fi
+	} > "$sf" 2>&1
+	# compute monotonic values for the ordering facts
+	wp=0; xp=0; pp=0
+	if [ -n "$RUN_USER" ]; then
+		wp=$(as_user timeout 8 systemctl --user show -p ActiveEnterTimestampMonotonic --value wireplumber.service 2>/dev/null | tr -cd '0-9' || true)
+		xp=$(as_user timeout 8 systemctl --user show -p ActiveEnterTimestampMonotonic --value xdg-desktop-portal.service 2>/dev/null | tr -cd '0-9' || true)
+		pp=$(as_user timeout 8 systemctl --user show -p ActiveEnterTimestampMonotonic --value pipewire.service 2>/dev/null | tr -cd '0-9' || true)
+	fi
+	append_fact "wireplumber_active_mono_$suffix" "${wp:-0}"
+	append_fact "pipewire_active_mono_$suffix" "${pp:-0}"
+	append_fact "portal_active_mono_$suffix" "${xp:-0}"
+	ord=$(awk -v w="${wp:-0}" -v x="${xp:-0}" 'BEGIN { if (w > 0 && x > 0) { if (w < x) print "wireplumber_before_portal"; else if (x < w) print "portal_before_wireplumber"; else print "same_timestamp"; } else if (w > 0 && x == 0) print "portal_not_started"; else if (w == 0 && x > 0) print "wireplumber_not_started"; else print "unknown"; }')
+	append_fact "order_$suffix" "$ord"
+}
+
+collect_gnome_static() {
+	G="$OUT/preflight/gnome"
+	mkdir -p "$G"
+	if [ -n "$RUN_USER" ]; then
+		as_user timeout 10 systemctl --user list-units --all --plain --no-legend 2>/dev/null > "$G/units.txt" || true
+		su=$(awk '$1 ~ /(org\.gnome\.Shell|gnome-shell)/ {print $1}' "$G/units.txt" 2>/dev/null | head -1 || true)
+		if [ -n "$su" ]; then
+			append_fact "gnome_shell_unit" "$su"
+			cap_user "$G/shell-journal-boot.txt" 20 journalctl --user -b -u "$su" --no-pager
+		else
+			append_fact "gnome_shell_unit" "unknown"
+			cap_user_sh "$G/shell-journal-boot.txt" 20 'journalctl --user -b --no-pager 2>&1 | grep -iE "gnome-shell|erhai-torch|gjs|JS ERROR|extension" | tail -400 || true'
+		fi
+		cap_user "$G/extensions-list.txt" 10 sh -c 'gnome-extensions list --enabled 2>&1; echo ---; gnome-extensions list 2>&1 | head -60'
+		cap_user "$G/extension-info.txt" 10 gnome-extensions info erhai-torch@erhai.local
+		cap_user "$G/extension-info-charge.txt" 10 gnome-extensions info charge-indicator@tablet-linux
+		cap_user_sh "$G/gsettings.txt" 15 'gsettings get org.gnome.shell enabled-extensions 2>&1; gsettings get org.gnome.shell disabled-extensions 2>&1; gsettings get org.gnome.shell disable-user-extensions 2>&1; echo ---; gsettings get org.gnome.desktop.privacy disable-camera 2>&1; echo ---; gsettings list-recursively org.gnome.Snapshot 2>&1; echo ---; gsettings get org.gnome.desktop.interface clock-format 2>&1 || true'
+		cap_user "$G/privacy-disable-camera.txt" 10 gsettings get org.gnome.desktop.privacy disable-camera
+		cap_user_sh "$G/dconf.txt" 15 'dconf dump /org/gnome/shell/ 2>&1; echo ---; dconf dump /org/gnome/desktop/privacy/ 2>&1; echo ---; dconf read /org/gnome/shell/enabled-extensions 2>&1 || true'
+		cap_user_sh "$G/screenshot-lock.txt" 10 'gdbus call --session --dest org.gnome.ScreenSaver --object-path /org/gnome/ScreenSaver --method org.gnome.ScreenSaver.GetActive 2>&1 || true'
+		cap_user "$G/snapshot-version.txt" 10 dpkg-query -W gnome-snapshot
+		cap_user_sh "$G/snapshot-help.txt" 10 'command -v snapshot 2>&1 || true; snapshot --help 2>&1 | head -20 || true'
+		# extension metadata files
+		for d in /usr/share/gnome-shell/extensions /usr/local/share/gnome-shell/extensions "$RUN_HOME/.local/share/gnome-shell/extensions"; do
+			[ -d "$d" ] || continue
+			ls -l "$d" >> "$G/extension-dirs.txt" 2>&1 || true
+			if [ -f "$d/erhai-torch@erhai.local/metadata.json" ]; then
+				cp "$d/erhai-torch@erhai.local/metadata.json" "$G/extension-metadata.json" 2>/dev/null || true
+				ls -l "$d/erhai-torch@erhai.local" >> "$G/extension-dirs.txt" 2>&1 || true
+			fi
+		done
+		# facts
+		if grep -q '^erhai-torch@erhai.local$' "$G/extensions-list.txt" 2>/dev/null || grep -q 'erhai-torch@erhai.local' "$G/gsettings.txt" 2>/dev/null; then
+			append_fact "erhai_torch_enabled" yes
+		else
+			append_fact "erhai_torch_enabled" no
+		fi
+		if [ -f "$G/extension-metadata.json" ]; then append_fact "erhai_torch_installed" yes; else append_fact "erhai_torch_installed" no; fi
+		dc=$(grep -E '^(true|false)$' "$G/privacy-disable-camera.txt" 2>/dev/null | head -1 || true)
+		[ -n "$dc" ] && append_fact "disable_camera_setting" "$dc" || append_fact "disable_camera_setting" unknown
+		lock=$(grep -m1 -oE '\((true|false),\)' "$G/screenshot-lock.txt" 2>/dev/null | head -1 || true)
+		append_fact "screen_locked" "${lock:-unknown}"
+	else
+		printf '(no desktop user detected; GNOME/portal probes skipped)\n' > "$G/units.txt"
+		append_fact "erhai_torch_enabled" unknown
+	fi
+}
+
+# --------------------------------------------------------- flashlight static --
+collect_flashlight_static() {
+	T="$OUT/preflight/flashlight"
+	mkdir -p "$T"
+	cap_root_sh "$T/leds.txt" 15 '
+echo "=== /sys/class/leds ==="
+ls -l /sys/class/leds 2>&1 || true
+for d in /sys/class/leds/*; do
+  [ -e "$d" ] || continue
+  name=${d##*/}
+  case "$name" in
+    *flash*|*torch*|*camera*) ;;
+    *) continue ;;
+  esac
+  echo
+  echo "===== $name ====="
+  ls -l "$d" 2>&1 || true
+  echo "symlink: $(readlink -f "$d" 2>/dev/null || true)"
+  echo "driver:  $(readlink -f "$d/device/driver" 2>/dev/null || true)"
+  for a in name brightness max_brightness trigger uevent function color flash_fault flash_strobe flash_timeout flash_brightness max_flash_timeout max_flash_brightness flash_max_current; do
+    if [ -r "$d/$a" ]; then
+      printf "%s=" "$a"
+      cat "$d/$a" 2>&1 || true
+    fi
+  done
+done
+'
+	cap_root_sh "$T/v4l2-flash.txt" 15 '
+echo "=== V4L2 subdev names (flash/led candidates) ==="
+for d in /sys/class/video4linux/v4l-subdev*; do
+  [ -e "$d" ] || continue
+  n=$(cat "$d/name" 2>/dev/null || true)
+  printf "%s name=%s\n" "${d##*/}" "$n"
+  case "$n" in
+    *flash*|*led*|*pm8550*|*PM8550*|*led-controller*)
+      dev=/dev/${d##*/}
+      echo "--- controls for $dev ($n) ---"
+      v4l2-ctl -d "$dev" --list-ctrls 2>&1 || true
+      v4l2-ctl -d "$dev" --all 2>&1 | head -60 || true
+      ;;
+  esac
+done
+'
+	cap_root_sh "$T/logind.txt" 20 '
+echo "=== sessions ==="
+loginctl list-sessions --no-legend 2>&1 || true
+for sid in $(loginctl list-sessions --no-legend 2>/dev/null | awk "{print \$1}"); do
+  echo "--- session $sid ---"
+  loginctl show-session "$sid" -p Id -p User -p Name -p Seat -p Type -p State -p Active -p Remote -p Leader -p Display 2>&1 || true
+done
+echo "=== logind boot journal (tail) ==="
+journalctl -b -u systemd-logind --no-pager 2>&1 | tail -300 || true
+echo "=== logind brightness / leds lines ==="
+journalctl -b -u systemd-logind --no-pager 2>&1 | grep -iE "brightness|leds|SetBrightness|session owner|Subsystem type|torch|flash" | tail -100 || true
+'
+	cap_user_sh "$T/extension.txt" 20 '
+echo "=== enabled extensions ==="
+gnome-extensions list --enabled 2>&1 || true
+echo "=== erhai-torch info ==="
+gnome-extensions info erhai-torch@erhai.local 2>&1 || true
+echo "=== gsettings ==="
+gsettings get org.gnome.shell enabled-extensions 2>&1 || true
+gsettings get org.gnome.shell disabled-extensions 2>&1 || true
+gsettings get org.gnome.shell disable-user-extensions 2>&1 || true
+echo "=== shell journal (torch / JS errors) ==="
+journalctl --user -b --no-pager 2>&1 | grep -iE "erhai-torch|erhai\.local|JS ERROR|torch|SetBrightness|Only owner of session|Subsystem type|extension" | tail -200 || true
+'
+	cap_user "$T/enabled-extensions.txt" 10 gnome-extensions list --enabled
+	cap_user_sh "$T/shell-gsettings.txt" 10 'gsettings get org.gnome.shell enabled-extensions 2>&1 || true; gsettings get org.gnome.shell disabled-extensions 2>&1 || true'
+	if grep -q 'erhai-torch@erhai.local' "$T/enabled-extensions.txt" 2>/dev/null || grep -q 'erhai-torch@erhai.local' "$T/shell-gsettings.txt" 2>/dev/null; then
+		append_fact "erhai_torch_enabled" yes
+	else
+		append_fact "erhai_torch_enabled" no
+	fi
+	if [ -f /usr/share/gnome-shell/extensions/erhai-torch@erhai.local/metadata.json ] || [ -f "$RUN_HOME/.local/share/gnome-shell/extensions/erhai-torch@erhai.local/metadata.json" ]; then
+		append_fact "erhai_torch_installed" yes
+	else
+		append_fact "erhai_torch_installed" no
+	fi
+	# facts: LED names/brightness/fault
+	leds=$(ls /sys/class/leds 2>/dev/null | grep -iE 'flash|torch' | tr '\n' ',' | sed 's/,$//')
+	append_fact "leds_flash" "${leds:-none}"
+	for led in white:flash-0 white:flash-1; do
+		b=$(cat "/sys/class/leds/$led/brightness" 2>/dev/null || true)
+		m=$(cat "/sys/class/leds/$led/max_brightness" 2>/dev/null || true)
+		fl=$(cat "/sys/class/leds/$led/flash_fault" 2>/dev/null || true)
+		if [ -n "$b" ]; then
+			append_fact "led_${led}_brightness_before" "$b"
+			append_fact "led_${led}_max_brightness" "${m:-unknown}"
+			append_fact "led_${led}_flash_fault_before" "${fl:-empty}"
+		fi
+	done
+}
+
+# ------------------------------------------------------------- app launch ----
+launch_snapshot() {
+	ldir=$1
+	snap_bin=$(command -v snapshot 2>/dev/null || true)
+	[ -n "$snap_bin" ] || { warn "snapshot not found; skipping launch"; return 0; }
+	snap_args=
+	if as_user timeout 8 "$snap_bin" --help 2>/dev/null | grep -q -- '--debug'; then snap_args=--debug; fi
+	start_launched "$ldir/snapshot.pid" "$ldir/app-snapshot.log" env RUST_LOG=debug GST_DEBUG_NO_COLOR=1 GST_DEBUG=2 "$snap_bin" $snap_args
+}
+
+launch_focus() {
+	ldir=$1
+	fc=/usr/libexec/erhai-focus-camera
+	[ -x "$fc" ] || { warn "$fc not found/executable; skipping launch"; return 0; }
+	start_launched "$ldir/focus-camera.pid" "$ldir/app-focus-camera.log" env PYTHONUNBUFFERED=1 GST_DEBUG_NO_COLOR=1 GST_DEBUG=2 LIBCAMERA_LOG_LEVELS=*:DEBUG "$fc"
+}
+
+launch_front_cam() {
+	ldir=$1
+	if ! have cam; then
+		warn "cam not installed; cannot launch headless front capture (use Snapshot manually)"
+		return 0
+	fi
+	if [ -z "$CAM_FRONT_INDEX" ]; then
+		front_line=$(grep -iE '^[0-9]+: .*(front|camera@10|i2c@884000|sc820)' "$OUT/preflight/camera/cam-list.txt" 2>/dev/null | head -1 || true)
+		CAM_FRONT_INDEX=$(printf '%s\n' "$front_line" | sed -n 's/^\([0-9][0-9]*\):.*/\1/p' | head -1)
+	fi
+	if [ -z "$CAM_FRONT_INDEX" ]; then
+		warn "front camera index not found in cam -l output; run the front capture manually (cam -l; cam -c <front-index> -C 10 -F ...)"
+		return 0
+	fi
+	start_launched "$ldir/front-cam.pid" "$ldir/app-front-cam.log" env LIBCAMERA_LOG_LEVELS=*:DEBUG GST_DEBUG_NO_COLOR=1 GST_DEBUG=2 cam -c "$CAM_FRONT_INDEX" -C 10 -F "$ldir/front-capture-#.ppm"
+}
+
+start_launched() {
+	sl_pidfile=$1; sl_log=$2; shift 2
+	logcmd "launch: $*"
+	: > "$sl_log" 2>/dev/null || true
+	if [ "$AS_ROOT" = 1 ] && [ -n "$RUN_USER" ]; then
+		as_user sh -c 'printf "%s\n" "$$" > "$1"; shift; exec "$@"' sh "$sl_pidfile" "$@" > "$sl_log" 2>&1 &
+	else
+		sh -c 'printf "%s\n" "$$" > "$1"; shift; exec "$@"' sh "$sl_pidfile" "$@" > "$sl_log" 2>&1 &
+	fi
+	LAUNCH_WRAP_PID=$!
+	LAUNCH_PIDFILE=$sl_pidfile
+	i=0
+	while [ ! -s "$sl_pidfile" ] && [ "$i" -lt 15 ]; do sleep 0.1 2>/dev/null || sleep 1; i=$((i+1)); done
+	if [ -s "$sl_pidfile" ]; then
+		lpid=$(cat "$sl_pidfile" 2>/dev/null || true)
+		if [ -n "$lpid" ] && kill -0 "$lpid" 2>/dev/null; then
+			logcmd "launched pid $lpid: $*"
+			append_fact "launched_pid_$CURRENT_PHASE" "$lpid"
+		fi
+	fi
+}
+
+stop_launched() {
+	if [ -n "${LAUNCH_WRAP_PID:-}" ]; then
+		pid=
+		[ -f "$LAUNCH_PIDFILE" ] && pid=$(cat "$LAUNCH_PIDFILE" 2>/dev/null || true)
+		if [ -n "$pid" ]; then
+			kill "$pid" 2>/dev/null || true
+			i=0
+			while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 3 ]; do sleep 1; i=$((i+1)); done
+			kill -0 "$pid" 2>/dev/null && kill -9 "$pid" 2>/dev/null || true
+		fi
+		wait "$LAUNCH_WRAP_PID" 2>/dev/null || true
+		LAUNCH_WRAP_PID=
+		LAUNCH_PIDFILE=
+	fi
+}
+
+start_monitor() {
+	sm_kind=$1; sm_file=$2; sm_dur=$3
+	have dbus-monitor || return 0
+	: > "$sm_file" 2>/dev/null || true
+	if [ "$sm_kind" = session ]; then
+		[ -n "$RUN_USER" ] || return 0
+		as_user timeout "$((sm_dur + 2))" dbus-monitor --session "destination='org.freedesktop.portal.Desktop'" > "$sm_file" 2>&1 &
+		MON_PID=$!; MON_KIND=user
+	elif [ "$sm_kind" = system ]; then
+		timeout "$((sm_dur + 2))" dbus-monitor --system "destination='org.freedesktop.login1'" > "$sm_file" 2>&1 &
+		MON_PID=$!; MON_KIND=root
+	fi
+}
+stop_monitor() {
+	if [ -n "${MON_PID:-}" ]; then
+		if [ "$ABORTED" = 1 ]; then
+			kill "$MON_PID" 2>/dev/null || true
+			sleep 1
+		else
+			wait "$MON_PID" 2>/dev/null || true
+		fi
+		MON_PID=; MON_KIND=
+	fi
+}
+
+# ------------------------------------------------------------ phase helpers --
+phase_steps() {
+	ph=$1
+	case "$ph" in
+	rear)
+		cat <<'EOF'
+  Rear camera (SC1300CS):
+    1. Open GNOME Snapshot (Camera / 相机).  Note whether it shows
+       "No camera found" or lists cameras; if listed, pick the back camera,
+       let the preview run and take a photo.  Close Snapshot.
+    2. Open Rear Focus Camera (后摄对焦相机).  Confirm rear preview and
+       tap-to-focus / take a photo (known-good direct libcamera 0.8 path).
+       Close it after a few seconds.
+    3. Optional: in a terminal run `cam -l`, then
+         cam -c <rear-index> -C 5 -F /tmp/erhai-rear-#.ppm
+    4. Keep this terminal untouched until the window ends.
+EOF
+		;;
+	front)
+		cat <<'EOF'
+  Front camera (SC820CS):
+    1. Open GNOME Snapshot.  If cameras are listed, switch to the front
+       camera (front / 前摄), observe preview/photo; note if only the rear is
+       listed.  Close Snapshot.
+    2. Direct libcamera 0.8 front capture (same path FocusCamera uses):
+         cam -l
+         cam -c <front-index> -C 10 -F /tmp/erhai-front-#.ppm
+       (If you started with --launch front, the script runs this for you.)
+       Optional GUI preview:
+         gst-launch-1.0 libcamerasrc camera-name="<front-id-from-cam-l>" ! videoconvert ! gtk4paintablesink
+       Close the preview when done.
+    3. Note whether frames appear/are written and whether the front camera
+       can be reopened a second time in the same process.
+    4. Keep this terminal untouched until the window ends.
+EOF
+		;;
+	flashlight)
+		cat <<'EOF'
+  Flashlight (rear flash: white:flash-0 + white:flash-1 via erhai-torch):
+    1. Open Quick Settings (top-right / 右上角), find the Torch slider
+       (手电筒).  Switch it ON; both LEDs should light as one torch.  Wait a
+       few seconds.
+    2. Move the slider / use presets (Medium, High, Maximum); pause at each
+       for a few seconds.  Note any flicker, wrong brightness, no light, or
+       notification/toast errors.
+    3. Switch OFF, then ON and OFF once more.
+    4. Keep the screen unlocked during the window (logind must see erhai as
+       the session owner).
+EOF
+		;;
+	esac
+}
+
+phase_launch_mode() {
+	ph=$1
+	case "$LAUNCH:$ph" in
+	snapshot:rear|snapshot:front) echo snapshot ;;
+	focus:rear) echo focus ;;
+	front:front) echo front ;;
+	*) echo none ;;
+	esac
+}
+
+wait_enter_or_lead() {
+	if [ "$NO_WAIT" = 0 ] && [ -t 0 ]; then
+		printf '\nPress Enter when you are ready to start the %s-second capture window (steps above)... ' "$DURATION"
+		IFS= read -r _ || true
+		printf '\n'
+	else
+		if [ "$LEAD" -gt 0 ]; then
+			printf '\nStarting in %s seconds... (Ctrl-C to abort)\n' "$LEAD"
+			i=0
+			while [ "$i" -lt "$LEAD" ]; do
+				[ "$ABORTED" = 1 ] && break
+				sleep 1; i=$((i+1))
+			done
+		fi
+	fi
+}
+
+collect_unit_window() {
+	uw_dir=$1; uw_start=$2; uw_end=$3
+	mkdir -p "$uw_dir/journal-units"
+	# discover user units of interest
+	ulist=
+	if [ -n "$RUN_USER" ]; then
+		ulist=$(as_user timeout 10 systemctl --user list-units --all --plain --no-legend 2>/dev/null | awk '$1 ~ /(pipewire|wireplumber|xdg-desktop-portal|xdg-permission-store|org\.gnome\.Shell|gnome-shell)/ {print $1}' | sort -u || true)
+	fi
+	[ -n "$ulist" ] || ulist="pipewire.service wireplumber.service pipewire-pulse.service xdg-desktop-portal.service xdg-desktop-portal-gnome.service xdg-permission-store.service org.gnome.Shell@wayland.service"
+	for u in $ulist; do
+		safe=$(printf '%s' "$u" | tr -c 'A-Za-z0-9._-' '_')
+		{
+			printf '=== user unit %s, window %s .. %s ===\n' "$u" "$uw_start" "$uw_end"
+			if [ -n "$RUN_USER" ]; then
+				as_user timeout 20 journalctl --user -b -u "$u" --since "$uw_start" --until "$uw_end" --no-pager 2>&1 || true
+			fi
+			if [ "$AS_ROOT" = 1 ] && [ -n "$RUN_UID" ]; then
+				printf '\n--- fallback: system journal _UID=%s _SYSTEMD_USER_UNIT=%s ---\n' "$RUN_UID" "$u"
+				timeout 20 journalctl -b _UID="$RUN_UID" _SYSTEMD_USER_UNIT="$u" --since "$uw_start" --until "$uw_end" --no-pager 2>&1 | tail -300 || true
+			fi
+		} > "$uw_dir/journal-units/$safe.txt" 2>&1
+	done
+}
+
+collect_window() {
+	ph=$1; wdir=$2; ws=$3; we=$4
+	mkdir -p "$wdir"
+	{
+		echo "phase: $ph"
+		printf 'window_start_local: %s\n' "$ws"
+		printf 'window_end_local: %s\n' "$we"
+		printf 'window_start_iso: %s\n' "$(date -d "$ws" -Is 2>/dev/null || echo "$ws")"
+		printf 'duration_requested_s: %s\n' "$DURATION"
+		printf 'launch_mode: %s\n' "$(phase_launch_mode "$ph")"
+		printf 'aborted: %s\n' "$ABORTED"
+		printf 'user: %s (uid %s)\n' "${RUN_USER:-none}" "${RUN_UID:-none}"
+		printf 'collected_at: %s\n' "$(now_iso)"
+	} > "$wdir/window.txt"
+
+	# system journal
+	if [ "$AS_ROOT" = 1 ] && have journalctl; then
+		timeout 30 journalctl -b --since "$ws" --until "$we" --no-pager > "$wdir/journal-system.txt" 2>&1 || true
+		timeout 25 journalctl -b -k --since "$ws" --until "$we" --no-pager > "$wdir/journal-kernel.txt" 2>&1 || true
+		timeout 25 journalctl -b -u systemd-logind --since "$ws" --until "$we" --no-pager > "$wdir/journal-logind.txt" 2>&1 || true
+	else
+		printf '(system journal requires root)\n' > "$wdir/journal-system.txt"
+		printf '(kernel journal requires root)\n' > "$wdir/journal-kernel.txt"
+		if have dmesg; then dmesg --time-format iso 2>/dev/null > "$wdir/journal-kernel.txt" || true; fi
+	fi
+	# user journal full window
+	if [ -n "$RUN_USER" ]; then
+		if [ "$AS_ROOT" = 1 ] && [ -n "$RUN_UID" ]; then
+			timeout 30 journalctl -b _UID="$RUN_UID" --since "$ws" --until "$we" --no-pager > "$wdir/journal-user.txt" 2>&1 || true
+		else
+			timeout 30 journalctl --user -b --since "$ws" --until "$we" --no-pager > "$wdir/journal-user.txt" 2>&1 || true
+		fi
+	else
+		printf '(no desktop user)\n' > "$wdir/journal-user.txt"
+	fi
+	# filters / excerpts
+	grep -iE 'camss|csiphy|cci|vfe|sc1300|sc820|cn3927|camera|isp|v4l2|media|libcamera|pipewire|wireplumber|snapshot|aperture|ashpd|portal|gstreamer|gst|gnome-shell|gjs|erhai-torch|torch|flash|leds|logind|SetBrightness|brightness|Only owner of session|Subsystem type|IPA|ipa_|OpenPipeWireRemote|IsCameraPresent|Camera found|No camera|permission|NotAllowed|error|failed' "$wdir/journal-system.txt" > "$wdir/journal-system-filtered.txt" 2>/dev/null || true
+	grep -iE 'camss|csiphy|cci|vfe|sc1300|sc820|cn3927|camera|isp|v4l2|media|libcamera|pipewire|wireplumber|snapshot|aperture|ashpd|portal|gstreamer|gst|gnome-shell|gjs|erhai-torch|torch|flash|leds|logind|SetBrightness|brightness|Only owner of session|Subsystem type|IPA|ipa_|OpenPipeWireRemote|IsCameraPresent|Camera found|No camera|permission|NotAllowed|error|failed' "$wdir/journal-user.txt" > "$wdir/journal-user-filtered.txt" 2>/dev/null || true
+	grep -iE 'camss|csiphy|cci|vfe|sc1300|sc820|cn3927|camera|isp|v4l2|media|libcamera|error|failed|fail' "$wdir/journal-kernel.txt" > "$wdir/journal-kernel-filtered.txt" 2>/dev/null || true
+	collect_unit_window "$wdir" "$ws" "$we"
+	if [ "$AS_ROOT" = 1 ] && have journalctl; then
+		timeout 25 journalctl -b -u systemd-logind --no-pager 2>/dev/null | grep -iE 'SetBrightness|Only owner of session|Subsystem type|leds|brightness|torch|flash' | tail -120 > "$wdir/logind-brightness-boot.txt" 2>&1 || true
+	fi
+
+	# after-window states
+	if have dmesg; then dmesg --time-format iso 2>/dev/null > "$wdir/dmesg-after.txt" || true; fi
+	if [ "$ph" != flashlight ]; then
+		raw_user "$wdir/pw-dump-after.json" 15 pw-dump
+		cap_user "$wdir/portal-after.txt" 15 gdbus call --session --dest org.freedesktop.portal.Desktop --object-path /org/freedesktop/portal/desktop --method org.freedesktop.DBus.Properties.Get org.freedesktop.portal.Camera IsCameraPresent
+		pv=$(extract_present "$wdir/portal-after.txt")
+		append_fact "is_camera_present_after_$ph" "$pv"
+		collect_service_order "$wdir/service-start-order-after.txt" "${ph}_after"
+		cap_user_sh "$wdir/processes-after.txt" 10 'ps -eo pid,ppid,uid,lstart,comm,args | grep -iE "snapshot|erhai-focus-camera|focus-camera|gnome-shell|pipewire|wireplumber|portal" | grep -v "grep -iE" || true'
+		cap_user "$wdir/extensions-after.txt" 10 gnome-extensions list --enabled
+		if [ -s "$wdir/pw-dump-after.json" ] && have python3; then
+			cp "$OUT/preflight/pw/pipewire-camera-nodes.txt" "$wdir/pw-camera-nodes-before.txt" 2>/dev/null || true
+			# reuse parser by pointing it at the after dump
+			python3 - "$wdir/pw-dump-after.json" > "$wdir/pw-camera-nodes-after.txt" 2>&1 <<'PYEOF3'
+import json, sys
+try:
+    data = json.load(open(sys.argv[1]))
+except Exception as exc:
+    print('pw-dump parse error: %s' % exc); raise SystemExit(0)
+nodes = []
+for obj in data:
+    if obj.get('type') != 'PipeWire:Interface:Node':
+        continue
+    props = ((obj.get('info') or {}).get('props') or {})
+    if props.get('media.role') == 'Camera' or props.get('media.class') == 'Video/Source' or props.get('device.api') == 'libcamera' or 'libcamera' in (props.get('node.name') or ''):
+        nodes.append((obj.get('id'), props))
+print('camera_nodes: %d' % len(nodes))
+for nid, props in nodes:
+    print('--- node id=%s ---' % nid)
+    for key in ('node.name','node.description','media.class','media.role','device.api','device.name','device.description','device.devids','api.libcamera.location','factory.name','object.path'):
+        if key in props: print('  %s=%s' % (key, props[key]))
+PYEOF3
+			pc=$(grep -m1 '^camera_nodes:' "$wdir/pw-camera-nodes-after.txt" 2>/dev/null | awk '{print $2}')
+			append_fact "pipewire_camera_nodes_after_$ph" "${pc:-unknown}"
+		fi
+		# app log facts
+		if [ -f "$wdir/app-snapshot.log" ]; then
+			append_fact "snapshot_IsCameraPresent_$ph" "$(grep -m1 -o 'IsCameraPresent: [a-z]*' "$wdir/app-snapshot.log" || true)"
+			append_fact "snapshot_OpenPipeWireRemote_$ph" "$(grep -c 'OpenPipeWireRemote' "$wdir/app-snapshot.log" || true)"
+			append_fact "snapshot_Device_provider_started_$ph" "$(grep -c 'Device provider started' "$wdir/app-snapshot.log" || true)"
+			append_fact "snapshot_Camera_found_$ph" "$(grep -c 'Camera found:' "$wdir/app-snapshot.log" || true)"
+			append_fact "snapshot_NoCameras_$ph" "$(grep -c -iE 'No camera|NoCameras|not-found' "$wdir/app-snapshot.log" || true)"
+			append_fact "snapshot_error_$ph" "$(grep -m1 -iE 'permission|NotAllowed|Could not|failed|error|MissingPlugin' "$wdir/app-snapshot.log" | oneline || true)"
+		fi
+		if [ -f "$wdir/app-focus-camera.log" ]; then
+			append_fact "focus_camera_log_bytes_$ph" "$(wc -c < "$wdir/app-focus-camera.log" 2>/dev/null | tr -d ' ' || true)"
+			append_fact "focus_camera_error_$ph" "$(grep -m1 -iE 'error|failed|traceback|exception|no such|not found|unable' "$wdir/app-focus-camera.log" | oneline || true)"
+		fi
+		if [ -f "$wdir/app-front-cam.log" ]; then
+			append_fact "front_cam_error_$ph" "$(grep -m1 -iE 'error|failed|traceback|exception|no such|not found|unable' "$wdir/app-front-cam.log" | oneline || true)"
+			fc=$(ls "$wdir"/front-capture-* 2>/dev/null | wc -l | tr -d ' ')
+			append_fact "front_capture_files_$ph" "${fc:-0}"
+		fi
+	else
+		# LED / extension after state for flashlight
+		for led in white:flash-0 white:flash-1; do
+			b=$(cat "/sys/class/leds/$led/brightness" 2>/dev/null || true)
+			fl=$(cat "/sys/class/leds/$led/flash_fault" 2>/dev/null || true)
+			[ -n "$b" ] && append_fact "led_${led}_brightness_after_$ph" "$b"
+			[ -n "$fl" ] && append_fact "led_${led}_flash_fault_after_$ph" "$fl"
+		done
+		cap_user "$wdir/extension-after.txt" 10 gnome-extensions list --enabled
+		cap_user_sh "$wdir/shell-errors-after.txt" 15 'journalctl --user -b --no-pager 2>&1 | grep -iE "erhai-torch|JS ERROR|torch|SetBrightness|login1|Only owner of session|Subsystem type" | tail -120 || true'
+	fi
+
+	# key excerpts for the summary (bounded)
+	{
+		echo "=== key excerpts: phase $ph ==="
+		if [ -f "$wdir/app-snapshot.log" ]; then
+			echo "--- app-snapshot.log (selected) ---"
+			grep -m 80 -iE 'IsCameraPresent|OpenPipeWireRemote|Camera found|Device provider|No camera|permission|NotAllowed|MissingPlugin|Could not|error|failed|registered|host.portal' "$wdir/app-snapshot.log" 2>/dev/null | head -80 || true
+		fi
+		for lf in "$wdir/app-focus-camera.log" "$wdir/app-front-cam.log"; do
+			[ -f "$lf" ] || continue
+			echo "--- $(basename "$lf") (selected) ---"
+			grep -m 60 -iE 'error|failed|traceback|exception|libcamera|ipa|sc1300|sc820|csiphy|stream|format|no such|not found|unable|capture' "$lf" 2>/dev/null | head -60 || true
+		done
+		echo "--- journal excerpts (camera/portal/pipewire/ipa/torch) ---"
+		grep -m 100 -iE 'IPA|ipa_soft|ipa_softisp|Failed to open IPA|libcamera.*(error|fail)|camss|csiphy|sc1300|sc820|csiphy 4|OpenPipeWire|IsCameraPresent|Camera access|portal|No camera|wireplumber|PipeWire.s libcamera|Only owner of session|Subsystem type|SetBrightness|erhai-torch|JS ERROR|Failed to start|failed' "$wdir/journal-user-filtered.txt" "$wdir/journal-system-filtered.txt" 2>/dev/null | head -100 || true
+	} > "$wdir/key-excerpts.txt" 2>&1
+}
+
+# ---------------------------------------------------------------- phases -----
+run_phase() {
+	rp_ph=$1
+	CURRENT_PHASE=$rp_ph
+	rp_dir="$OUT/window/$rp_ph"
+	mkdir -p "$rp_dir"
+	rp_lmode=$(phase_launch_mode "$rp_ph")
+	printf '\n================================================================\n'
+	printf 'PHASE: %s   window: %ss   launch: %s\n' "$rp_ph" "$DURATION" "$rp_lmode"
+	printf '================================================================\n'
+	phase_steps "$rp_ph"
+	wait_enter_or_lead
+	if [ "$ABORTED" = 1 ]; then
+		printf 'Aborted before the %s window.\n' "$rp_ph"
+		append_fact "window_${rp_ph}_aborted" yes
+		return 0
+	fi
+	rp_start=$(now_local)
+	append_fact "window_start_$rp_ph" "$rp_start"
+	rp_mon_file="$rp_dir/dbus-monitor.log"
+	if [ "$rp_ph" = flashlight ]; then
+		start_monitor system "$rp_mon_file" "$DURATION"
+	else
+		start_monitor session "$rp_mon_file" "$DURATION"
+	fi
+	case "$rp_lmode" in
+	snapshot) launch_snapshot "$rp_dir" ;;
+	focus) launch_focus "$rp_dir" ;;
+	front) launch_front_cam "$rp_dir" ;;
+	esac
+	say ""
+	say ">>> CAPTURE WINDOW START ($rp_ph): $rp_start  -> perform the steps now <<<"
+	rp_i=0
+	while [ "$rp_i" -lt "$DURATION" ]; do
+		[ "$ABORTED" = 1 ] && break
+		sleep 1
+		rp_i=$((rp_i+1))
+		if [ "$DURATION" -ge 10 ] && [ $((rp_i % 10)) -eq 0 ] && [ "$rp_i" -lt "$DURATION" ]; then
+			printf '  ... %ss / %ss\n' "$rp_i" "$DURATION"
+		fi
+	done
+	rp_end=$(now_local)
+	append_fact "window_end_$rp_ph" "$rp_end"
+	append_fact "window_${rp_ph}_completed_seconds" "$rp_i"
+	if [ "$ABORTED" = 1 ]; then append_fact "window_${rp_ph}_aborted" yes; fi
+	stop_launched
+	stop_monitor
+	say ">>> Window ended ($rp_ph): $rp_end  -> collecting logs... <<<"
+	collect_window "$rp_ph" "$rp_dir" "$rp_start" "$rp_end"
+}
+
+# ---------------------------------------------------------------- preflight --
+run_preflight() {
+	run_preflight_common=1
+	if [ "$TARGET" = rear ] || [ "$TARGET" = front ] || [ "$TARGET" = all ]; then
+		collect_camera_static
+	fi
+	if [ "$TARGET" = flashlight ] || [ "$TARGET" = all ]; then
+		collect_flashlight_static
+	fi
+}
+
+# ---------------------------------------------------------------- summary ----
+write_summary() {
+	S="$OUT/summary.txt"
+	{
+		echo "erhai-camera-diag $VERSION -- summary"
+		printf 'generated: %s\n' "$(now_iso)"
+		printf 'target: %s  duration: %ss/phase  launch: %s  root: %s  user: %s\n' "$TARGET" "$DURATION" "$LAUNCH" "$AS_ROOT" "${RUN_USER:-none}"
+		printf 'bundle: %s\n' "$OUT"
+		printf 'tarball: %s\n' "$TARBALL"
+		echo
+		echo "=== facts (key=value) ==="
+		cat "$FACTS" 2>/dev/null || true
+		echo
+		echo "=== automatic observations (heuristic; read with the excerpts below) ==="
+		if [ "$TARGET" != flashlight ]; then
+		camc=$(fact cam_list_count); camc=${camc:-0}
+		ipa07=$(fact ipa_file_ipa_soft_simple); ipa08=$(fact ipa_file_ipa_softisp)
+		nodes_pre=$(fact pipewire_camera_nodes_preflight)
+		present_pre=$(fact is_camera_present_before)
+		order_pre=$(fact order_before_portal)
+		case "$ipa07:$ipa08" in
+		absent:present)
+			echo "* libcamera 0.7 IPA (ipa_soft_simple.so) is absent while the 0.8 IPA (ipa_softisp.so) is present."
+			echo "  PipeWire's libspa-libcamera links libcamera.so.0.7; this is the known trixie 0.7/0.8 split (see REPORT.md H2/7.2)."
+			;;
+		present:*)
+			echo "* A 0.7 IPA file (ipa_soft_simple.so) is present; the 0.7/0.8 IPA mismatch does not apply as in trixie."
+			;;
+		*)
+			echo "* IPA files: ipa_soft_simple=${ipa07:-unknown}, ipa_softisp=${ipa08:-unknown}."
+			;;
+		esac
+		if [ "$camc" -ge 2 ] 2>/dev/null; then
+			echo "* cam -l sees $camc camera(s) ($(fact cam_rear_id) / $(fact cam_front_id)): kernel + libcamera 0.8 (+ IPA 0.8) enumerate them."
+		elif [ "$camc" -gt 0 ] 2>/dev/null; then
+			echo "* cam -l sees only $camc camera(s): one of rear/front is missing on the direct 0.8 path."
+		else
+			echo "* cam -l sees 0 cameras: check kernel/media-ctl/dmesg and the cam log before blaming Snapshot/portal."
+		fi
+		echo "* PipeWire camera nodes (normal connection, preflight): ${nodes_pre:-unknown}; IsCameraPresent (preflight): ${present_pre:-unknown}."
+		if [ "${nodes_pre:-unknown}" = 0 ] && [ "${present_pre:-unknown}" = false ]; then
+			echo "  -> PipeWire/WirePlumber does not expose camera nodes or the portal does not see them: focus on H2 (libcamera 0.7 IPA / libspa) and WirePlumber's libcamera monitor."
+		elif [ "${present_pre:-unknown}" = true ]; then
+			echo "  -> Portal sees camera nodes. If Snapshot still shows 'No camera found', compare the Snapshot debug log and the restart-wireplumber test (H1)."
+		fi
+		echo "* Service order before portal query: ${order_pre:-unknown} (wireplumber vs xdg-desktop-portal)."
+		echo "  A wireplumber-before-portal order matches xdg-desktop-portal#2143; test: systemctl --user restart wireplumber while the portal is running, then reopen Snapshot."
+		fi
+		for ph in rear front flashlight; do
+			[ -d "$OUT/window/$ph" ] || continue
+			echo "* phase $ph:"
+			for k in $(grep -o "^[a-z0-9_]*_${ph}\([a-z0-9_]*\)\?=" "$FACTS" 2>/dev/null | sed 's/=$//' | sort -u); do
+				printf '    %s=%s\n' "$k" "$(fact "$k")"
+			done
+			case "$ph" in
+			rear|front)
+				sf=$(fact "snapshot_Camera_found_$ph"); dip=$(fact "snapshot_Device_provider_started_$ph")
+				if [ -f "$OUT/window/$ph/app-snapshot.log" ]; then
+					if [ "${sf:-0}" = 0 ] && [ "${dip:-0}" != 0 ]; then
+						echo "    -> Snapshot reached the device provider but found no camera: consistent with portal fd/order bug (H1) and/or PipeWire exposing no nodes (H2)."
+					elif [ "${sf:-0}" != 0 ]; then
+						echo "    -> Snapshot found $sf camera(s); if preview still failed, look at IPA/stream errors and GStreamer logs."
+					fi
+				else
+					echo "    -> No Snapshot debug log captured; rerun with --launch snapshot or launch from a terminal with RUST_LOG=debug."
+				fi
+				;;
+			flashlight)
+				ext=$(fact erhai_torch_enabled)
+				echo "    -> erhai-torch enabled=$ext; LED before/after brightness values above. Check key-excerpts / logind / shell journal if brightness did not change or no light appeared."
+				;;
+			esac
+		done
+		echo
+		echo "=== key excerpts ==="
+		for ph in rear front flashlight; do
+			[ -f "$OUT/window/$ph/key-excerpts.txt" ] && cat "$OUT/window/$ph/key-excerpts.txt"
+		done
+		echo
+		echo "=== what to send ==="
+		echo "Send $TARBALL together with a short note: what you did in each phase, what Snapshot showed"
+		echo "('No camera found' / 'permission denied' / preview), whether FocusCamera rear worked, whether"
+		echo "direct cam front wrote frames, whether the torch lit, and any exact error text not in the bundle."
+	} > "$S" 2>&1
+}
+
+write_readme() {
+	R="$OUT/README.txt"
+	{
+		echo "erhai-camera-diag $VERSION -- $TARGET"
+		printf 'captured: %s\n' "$(now_iso)"
+		printf 'bundle: %s\n' "$OUT"
+		printf 'tarball: %s\n' "$TARBALL"
+		echo
+		echo "WHAT TO SEND"
+		echo "  Send the tarball above plus a short note describing what happened in each phase"
+		echo "  (Snapshot: 'No camera found' / 'permission denied' / preview; FocusCamera rear:"
+		echo "  works?; direct cam front: frames written?; torch: lights? brightness? flicker?)."
+		echo
+		echo "HOW THIS WAS CAPTURED"
+		printf '  target: %s, timed window: %ss per phase, launch: %s, user: %s\n' "$TARGET" "$DURATION" "$LAUNCH" "${RUN_USER:-none}"
+		echo "  The script records START/END wall-clock times for each phase and extracts the matching"
+		echo "  system/user/kernel journal slices plus state before, during and after the window."
+		echo "  Nothing in sysfs or systemd was modified; services were not restarted."
+		echo
+		echo "WHAT WAS COLLECTED"
+		echo "  preflight/identity.txt, packages.txt, user-session.txt, dmesg-full.txt, kernel-boot.txt"
+		echo "  preflight/camera/  devices, v4l2-ctl, media-ctl topology, cam -l, libcamera/IPA/ldd,"
+		echo "                     kernel modules/dmesg, gst-inspect, Gst device probe, pw-dump + camera nodes"
+		echo "  preflight/portal/  IsCameraPresent, Camera GetAll/introspect, PermissionStore Lookup,"
+		echo "                     Lockdown disable-camera, unit timestamps/start order, portal logs"
+		echo "  preflight/gnome/   extensions, GSettings/dconf, shell journal, Snapshot settings"
+		echo "  preflight/flashlight/  LED sysfs, V4L2 flash subdev, logind sessions/journal, extension"
+		echo "  window/<phase>/     window.txt, journal-system/user/kernel(+filtered), per-user-unit journals,"
+		echo "                      dbus-monitor.log, after-window pw-dump/portal/LED/extension state, app logs,"
+		echo "                      key-excerpts.txt"
+		echo "  summary.txt        facts + heuristic observations + key excerpts"
+		echo "  tools/             copy of this script + gst-device-monitor.py"
+		echo
+		echo "HOW TO REPRODUCE EACH TARGET (rerun if a phase was missed)"
+		echo "  sudo sh erhai-camera-diag --target rear       # Snapshot (rear) + Rear Focus Camera"
+		echo "  sudo sh erhai-camera-diag --target front      # Snapshot (front) + direct cam front capture"
+		echo "  sudo sh erhai-camera-diag --target flashlight # Quick Settings -> Torch on/adjust/off"
+		echo "  sudo sh erhai-camera-diag --target all        # all three phases in one bundle"
+		echo "  Add --launch snapshot (or focus / front) to have the script start the test app with debug logs."
+		echo "  Manual Snapshot debug log: RUST_LOG=debug snapshot --debug 2>&1 | tee /tmp/snapshot.log"
+		echo "  and pass --extra-log /tmp/snapshot.log to the script; or launch Snapshot from a terminal."
+		echo "  Front direct test: cam -l; cam -c <front-index> -C 10 -F /tmp/erhai-front-#.ppm"
+		echo "  Front GUI preview: gst-launch-1.0 libcamerasrc camera-name=\"<front-id>\" ! videoconvert ! gtk4paintablesink"
+		echo "  Restart-wireplumber test for the portal race (after a baseline run):"
+		echo "    systemctl --user restart wireplumber   # with Snapshot closed, then reopen Snapshot"
+		echo
+		echo "PRIVACY / NOTES"
+		echo "  Logs include process lists, session paths and D-Bus portal traffic. Review before sharing broadly."
+		echo "  Non-root runs (--allow-nonroot) may lack system journal/dmesg and some device access."
+		echo "  See REPORT.md next to the script for the stack analysis, hypotheses and likely fixes."
+	} > "$R" 2>&1
+}
+
+copy_extra_logs() {
+	[ -n "$EXTRA_LOGS" ] || return 0
+	mkdir -p "$OUT/extra"
+	n=0
+	printf '%s\n' "$EXTRA_LOGS" | while IFS= read -r f; do
+		[ -n "$f" ] || continue
+		i=0
+		while [ ! -f "$f" ] && [ "$i" -lt 10 ]; do sleep 1; i=$((i+1)); done
+		if [ -f "$f" ]; then
+			base=$(basename "$f")
+			dst="$OUT/extra/$base"
+			[ -e "$dst" ] && dst="$OUT/extra/${n}-$base"
+			if cp "$f" "$dst" 2>/dev/null; then
+				printf 'copied extra log: %s -> %s\n' "$f" "$dst" >> "$CMDS"
+			else
+				printf 'failed to copy extra log: %s\n' "$f" >> "$CMDS"
+			fi
+		else
+			printf 'extra log not found (waited 10s): %s\n' "$f" >> "$CMDS"
+		fi
+		n=$((n+1))
+	done
+}
+
+finalize() {
+	set +u
+	# kill any leftovers
+	stop_launched 2>/dev/null || true
+	stop_monitor 2>/dev/null || true
+	copy_extra_logs
+	write_summary
+	write_readme
+	if [ "$AS_ROOT" = 1 ] && [ -n "$RUN_UID" ]; then
+		chown -R "$RUN_UID:$RUN_GID" "$OUT" 2>/dev/null || true
+	fi
+	if have tar; then
+		tar -czf "$TARBALL" -C "$(dirname "$OUT")" "$(basename "$OUT")" 2>/dev/null || warn "tar failed"
+		if [ -f "$TARBALL" ]; then
+			chmod 0644 "$TARBALL" 2>/dev/null || true
+			if [ "$AS_ROOT" = 1 ] && [ -n "$RUN_UID" ]; then chown "$RUN_UID:$RUN_GID" "$TARBALL" 2>/dev/null || true; fi
+		else
+			warn "tarball was not created: $TARBALL"
+		fi
+	else
+		warn "tar not installed; bundle directory only: $OUT"
+	fi
+}
+
+# ------------------------------------------------------------------- main ----
+run_preflight
+
+if [ "$ABORTED" = 0 ]; then
+	case "$TARGET" in
+	rear) run_phase rear ;;
+	front) run_phase front ;;
+	flashlight) run_phase flashlight ;;
+	all)
+		run_phase rear
+		[ "$ABORTED" = 0 ] && run_phase front
+		[ "$ABORTED" = 0 ] && run_phase flashlight
+		;;
+	esac
+fi
+
+finalize
+
+say ""
+say "Done. Bundle:   $OUT"
+[ -f "$TARBALL" ] && say "      Tarball:  $TARBALL"
+say "Summary:        $OUT/summary.txt"
+say "Send the tarball with a short description of what you saw in each phase."
+if [ "$AS_ROOT" = 0 ]; then
+	warn "ran without root: some kernel/system-journal entries may be missing (summary notes this)"
+fi
+exit 0

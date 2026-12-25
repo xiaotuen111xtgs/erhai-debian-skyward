@@ -4,38 +4,81 @@
 
 Skyward keeps the installed (Android) system's boot set in an area of the
 userdata partition and records it in /metadata/skyward/systems.toml:
-  [saved] entry + boot/init_boot/vendor_boot SHA-256
-  [store] area.extents (physical userdata offsets) + partition sizes
-  [system] the Debian second system (not extracted here)
+
+    [store] boot/init_boot/vendor_boot  partition sizes
+    [store.area] partition, id, size, extents (physical userdata offsets)
+    [saved] entry + boot/init_boot/vendor_boot SHA-256
+    [system] the Debian second system (not extracted here)
+
 This tool reads the saved Android boot.img, init_boot.img and vendor_boot.img
 straight from userdata (no Android filesystem, no FBE key, no mount needed),
-verifies them against [saved], and writes a directory usable by
-`skyward-to-android --from DIR`. dtbo is not managed by Skyward and is not
-in the store; leave the installed dtbo untouched.
+verifies the store AREA header, its id and size, the saved-entry bounds and
+each image against [saved], and writes a directory usable by
+`skyward-to-android --from DIR`.
 
-Usage: skyward-store-extract [--state PATH] [--userdata PATH] [--out DIR]
+Userdata is resolved automatically from the state's `[store.area].partition`
+(default `userdata`) when `--userdata` is not given. On Debian there are no
+`/dev/block/by-name` links; the resolver checks `/dev/disk/by-partlabel`,
+`/dev/block/by-name`, `/dev/block/bootdevice/by-name` and then sysfs
+`PARTNAME=` entries -- the same precedence the shell scripts use. `--dev-root`
+and `--sys-root` exist for fixture tests and host-side inspection.
+
+Legacy stores made before the vendor_boot extension have no `vendor_boot`
+key: only boot and init_boot are extracted, and the output says so. The caller
+must not write a stock vendor_boot over the installed one in that case.
+
+dtbo is not managed by Skyward and is not in the store; leave the installed
+dtbo untouched (or supply it explicitly through a custom overlay).
+
+Usage:
+  skyward-store-extract [--state PATH] [--userdata PATH] [--partition LABEL]
+                        [--dev-root DIR] [--sys-root DIR] --out DIR
+
 Exit codes: 0 ok, 2 usage/state, 3 store/read/verify failure.
 """
-import argparse, hashlib, os, sys, tomllib
+import argparse
+import fcntl
+import hashlib
+import os
+import re
+import shutil
+import stat
+import struct
+import sys
+import tempfile
 from pathlib import Path
 
+try:
+    import tomllib
+except ImportError:  # Python < 3.11; Debian 13 ships 3.13
+    import tomli as tomllib  # type: ignore
+
+PROG = "skyward-store-extract"
 HEADER = 4096
 MAGIC = b"SKYWARD AREA\x00\x00\x00\x01"
-NAMES = ("boot", "init_boot", "vendor_boot")
+ENTRIES = 3
 CHUNK = 1 << 20
+BLKGETSIZE64 = 0x80081272
+SECTOR = 512
+LABEL_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+
 
 def die(code, msg):
-    print(f"skyward-store-extract: error: {msg}", file=sys.stderr)
+    print(f"{PROG}: error: {msg}", file=sys.stderr)
     raise SystemExit(code)
 
+
 def read_at(fd, off, n):
+    """Read exactly n bytes at off, retrying short reads."""
     out = bytearray()
     while len(out) < n:
         b = os.pread(fd, min(CHUNK, n - len(out)), off + len(out))
         if not b:
-            raise OSError(f"short read at offset {off + len(out)}")
+            raise OSError(f"short read at offset {off + len(out)} (wanted {n} bytes)")
         out += b
     return bytes(out)
+
 
 def pieces(extents, start, length):
     """Map logical area bytes [start, start+length) to physical extents."""
@@ -51,82 +94,315 @@ def pieces(extents, start, length):
         die(3, f"store area extents cover {at} bytes, need {end}")
     return out
 
+
 def read_area(fd, extents, start, length):
     buf = bytearray()
     for off, ln in pieces(extents, start, length):
-        b = read_at(fd, off, ln)
-        buf += b
+        buf += read_at(fd, off, ln)
     return bytes(buf)
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--state", default="/metadata/skyward/systems.toml")
-    ap.add_argument("--userdata", default="/dev/block/by-name/userdata")
-    ap.add_argument("--out", required=True)
-    a = ap.parse_args()
 
+def extract_image(fd, extents, start, length, dest):
+    """Copy logical area bytes to dest, returning the SHA-256 as it is read."""
+    digest = hashlib.sha256()
+    written = 0
+    with open(dest, "wb") as out:
+        for off, ln in pieces(extents, start, length):
+            at = 0
+            while at < ln:
+                n = min(CHUNK, ln - at)
+                b = read_at(fd, off + at, n)
+                out.write(b)
+                digest.update(b)
+                at += n
+                written += n
+        out.flush()
+        os.fsync(out.fileno())
+    if written != length:
+        raise OSError(f"wrote {written} bytes of {length} to {dest}")
+    return digest.hexdigest()
+
+
+def device_size(fd):
+    """Size of an open block device or image, or None when it cannot be read."""
     try:
-        st = tomllib.loads(Path(a.state).read_text())
+        st = os.fstat(fd)
+    except OSError:
+        return None
+    if stat.S_ISREG(st.st_mode):
+        return st.st_size
+    # Block devices: ioctl first (reliable for devices); lseek may report 0 on
+    # some kernels, so only trust a positive result as a fallback.
+    try:
+        raw = fcntl.ioctl(fd, BLKGETSIZE64, b"\x00" * 8)
+        size = struct.unpack("<Q", raw)[0]
+        if size > 0:
+            return size
+    except OSError:
+        pass
+    try:
+        size = os.lseek(fd, 0, os.SEEK_END)
+        if size > 0:
+            return size
+    except OSError:
+        pass
+    return None
+
+
+def _candidate_path(p):
+    try:
+        return Path(os.path.realpath(p))
+    except OSError:
+        return None
+
+
+def resolve_partition(label, dev_root, sys_root):
+    """Find the partition node for GPT label in the given dev/sys roots."""
+    if not LABEL_RE.match(label):
+        die(2, f"invalid partition label {label!r} (allowed: letters, digits, . _ -)")
+    dev_root = Path(dev_root)
+    sys_root = Path(sys_root)
+    tried = []
+    # udev's persistent links, then Android's by-name layouts.
+    for base in (
+        dev_root / "disk" / "by-partlabel",
+        dev_root / "block" / "by-name",
+        dev_root / "block" / "bootdevice" / "by-name",
+    ):
+        p = base / label
+        tried.append(str(p))
+        if p.exists():
+            return os.path.realpath(p)
+    # Linux exports the GPT partition name in the block device's uevent;
+    # this works without udev and without any /dev/block/by-name links.
+    found = []
+    class_dir = sys_root / "class" / "block"
+    try:
+        entries = sorted(class_dir.iterdir())
+    except OSError:
+        entries = []
+    for ent in entries:
+        uevent = ent / "uevent"
+        try:
+            text = uevent.read_text()
+        except OSError:
+            continue
+        names = dict(
+            line.split("=", 1)
+            for line in text.splitlines()
+            if "=" in line
+        )
+        if names.get("PARTNAME") != label:
+            continue
+        # Only partition nodes, and only when the node exists.
+        if names.get("DEVTYPE") not in (None, "partition"):
+            continue
+        node = dev_root / ent.name
+        if node.exists():
+            found.append(os.path.realpath(node))
+    tried.append(f"{class_dir}/*/uevent PARTNAME={label}")
+    if len(found) == 1:
+        return found[0]
+    if len(found) > 1:
+        die(3, f"partition {label!r} is ambiguous in sysfs: {', '.join(found)}")
+    die(3, f"cannot resolve partition {label!r} (tried: {', '.join(tried)})")
+
+
+def parse_state(path):
+    try:
+        text = Path(path).read_text()
+    except OSError as e:
+        die(2, f"cannot read state {path}: {e}")
+    try:
+        st = tomllib.loads(text)
     except Exception as e:
-        die(2, f"cannot read state {a.state}: {e}")
+        die(2, f"cannot parse state {path}: {e}")
+    if not isinstance(st, dict):
+        die(2, f"{path}: state is not a TOML table")
     store, saved = st.get("store"), st.get("saved")
     if not isinstance(store, dict) or not isinstance(saved, dict):
-        die(2, f"{a.state}: no [store] or [saved]")
+        die(2, f"{path}: no [store] or [saved]")
     area = store.get("area")
     if not isinstance(area, dict):
-        die(2, "state has no [store.area]")
-    try:
-        extents = [(int(x[0]), int(x[1])) for x in area["extents"]]
-        asize = int(area["size"])
-        entry = int(saved["entry"])
-        sizes = {n: int(store[n]) for n in NAMES}
-        wants = {n: str(saved[n]) for n in NAMES}
-    except (KeyError, TypeError, ValueError, IndexError) as e:
-        die(2, f"state is missing store/saved fields: {e}")
-    if not extents or any(o < 0 or l <= 0 for o, l in extents):
-        die(2, "state has empty or invalid store extents")
-    if entry < 0 or any(s <= 0 for s in sizes.values()):
-        die(2, "invalid saved entry or store sizes")
-    entry_size = sum(sizes.values())
-    base = HEADER + entry * entry_size
-    if base + entry_size > asize:
-        die(3, f"store entry {entry} at {base} runs past area size {asize}")
+        die(2, f"{path}: state has no [store.area]")
+    system = st.get("system")
+    system_set_entry = None
+    if isinstance(system, dict) and isinstance(system.get("set"), dict):
+        try:
+            system_set_entry = int(system["set"]["entry"])
+        except (KeyError, TypeError, ValueError):
+            system_set_entry = None
 
     try:
-        ufd = os.open(a.userdata, os.O_RDONLY | os.O_CLOEXEC)
-    except OSError as e:
-        die(3, f"cannot open {a.userdata}: {e}")
+        raw_extents = area["extents"]
+        if not isinstance(raw_extents, list) or not raw_extents:
+            raise ValueError("extents is empty")
+        extents = []
+        for item in raw_extents:
+            if not isinstance(item, list) or len(item) != 2:
+                raise ValueError(f"bad extent {item!r}")
+            off, ln = int(item[0]), int(item[1])
+            if off < 0 or ln <= 0:
+                raise ValueError(f"bad extent {item!r}")
+            if off % SECTOR or ln % SECTOR:
+                raise ValueError(f"extent {item!r} is not sector-aligned")
+            extents.append((off, ln))
+        asize = int(area["size"])
+        if asize < HEADER:
+            raise ValueError("area size is smaller than its header")
+        aid = str(area["id"])
+        if not re.fullmatch(r"[0-9a-f]{32}", aid):
+            raise ValueError("area id is not 32 lowercase hexadecimal digits")
+        partition = str(area.get("partition", "userdata"))
+        if not LABEL_RE.match(partition):
+            raise ValueError(f"invalid partition label {partition!r}")
+        entry = int(saved["entry"])
+        if entry < 0 or entry >= ENTRIES:
+            raise ValueError(f"saved entry {entry} is not in 0..{ENTRIES - 1}")
+        if system_set_entry is not None and entry == system_set_entry:
+            raise ValueError(f"saved entry {entry} is the second system's entry")
+        sizes = {}
+        for key, required in (("boot", True), ("init_boot", False), ("vendor_boot", False)):
+            if key not in store:
+                if required:
+                    raise KeyError(key)
+                sizes[key] = 0
+                continue
+            v = int(store[key])
+            if v < 0 or (required and v == 0):
+                raise ValueError(f"invalid [store].{key} size {v}")
+            sizes[key] = v
+        names = ["boot"]
+        if sizes["init_boot"] > 0:
+            names.append("init_boot")
+        if sizes["vendor_boot"] > 0:
+            names.append("vendor_boot")
+        wants = {}
+        for n in names:
+            v = saved.get(n)
+            if not isinstance(v, str) or not HEX64_RE.match(v):
+                raise ValueError(f"[saved].{n} is not a lowercase SHA-256")
+            wants[n] = v
+        for n in ("init_boot", "vendor_boot"):
+            if sizes[n] == 0:
+                v = saved.get(n, "")
+                if v not in ("", None):
+                    raise ValueError(f"[saved].{n} is set but [store].{n} is 0/absent")
+    except (KeyError, TypeError, ValueError, IndexError) as e:
+        die(2, f"state {path} is missing or has invalid store/saved fields: {e}")
+
+    # Extents must not overlap physically; Skyward's fiemap never returns
+    # overlapping pieces, and an overlap would make the logical mapping wrong.
+    for (o1, l1), (o2, l2) in zip(sorted(extents), sorted(extents)[1:]):
+        if o1 + l1 > o2:
+            die(3, "store area extents overlap; state is corrupt or from another layout")
+    if sum(l for _, l in extents) < asize:
+        die(3, f"store area extents cover {sum(l for _, l in extents)} bytes, area is {asize}")
+    entry_size = sum(sizes[n] for n in names)
+    if entry_size <= 0:
+        die(2, "store has no positive partition sizes")
+    if HEADER + (entry + 1) * entry_size > asize:
+        die(3, f"store entry {entry} at {HEADER + entry * entry_size} runs past area size {asize}")
+    return {
+        "area_id": aid,
+        "partition": partition,
+        "asize": asize,
+        "extents": extents,
+        "entry": entry,
+        "sizes": sizes,
+        "names": names,
+        "wants": wants,
+        "entry_size": entry_size,
+    }
+
+
+def install_output(stage, out):
+    out = Path(out)
+    if out.exists() and not out.is_dir():
+        die(3, f"output path {out} exists and is not a directory")
+    if not out.exists():
+        os.replace(stage, out)
+    else:
+        for p in sorted(stage.iterdir()):
+            os.replace(p, out / p.name)
+        stage.rmdir()
+
+
+def main():
+    ap = argparse.ArgumentParser(prog=PROG, description="Extract Skyward's saved Android boot set from userdata")
+    ap.add_argument("--state", default="/metadata/skyward/systems.toml")
+    ap.add_argument("--userdata", help="userdata block device or image (default: resolve from state's store area partition)")
+    ap.add_argument("--partition", help="partition label to resolve when --userdata is not given (default: state's store.area.partition)")
+    ap.add_argument("--dev-root", default="/dev", help="device tree root (tests/inspection; default /dev)")
+    ap.add_argument("--sys-root", default="/sys", help="sysfs root (tests/inspection; default /sys)")
+    ap.add_argument("--out", required=True, help="output directory for boot.img/init_boot.img/vendor_boot.img + SHA256SUMS")
+    a = ap.parse_args()
+    if not a.out or not str(a.out).strip():
+        die(2, "--out must not be empty")
+
+    info = parse_state(a.state)
+
+    partition = a.partition or info["partition"]
+    if a.userdata:
+        userdata = a.userdata
+    else:
+        userdata = resolve_partition(partition, a.dev_root, a.sys_root)
+
     try:
-        hdr = read_area(ufd, extents, 0, HEADER)
+        ufd = os.open(userdata, os.O_RDONLY | os.O_CLOEXEC)
+    except OSError as e:
+        die(3, f"cannot open {userdata}: {e}")
+
+    stage = None
+    try:
+        dsize = device_size(ufd)
+        if dsize is not None:
+            end = max(o + l for o, l in info["extents"])
+            if end > dsize:
+                die(3, f"store area extents run past the end of {userdata} ({end} > {dsize}); state is stale or the wrong partition")
+        hdr = read_area(ufd, info["extents"], 0, HEADER)
         if hdr[:16] != MAGIC:
             die(3, "userdata store header magic does not match (state stale or wrong partition)")
-        if int.from_bytes(hdr[32:40], "little") != asize:
-            die(3, "userdata store header size does not match state (state stale)")
+        if hdr[16:32] != bytes.fromhex(info["area_id"]):
+            die(3, "userdata store header id does not match the state (state stale or another Skyward area)")
+        hsize = int.from_bytes(hdr[32:40], "little")
+        if hsize != info["asize"]:
+            die(3, f"userdata store header size {hsize} does not match state size {info['asize']} (state stale)")
+
         out = Path(a.out)
-        out.mkdir(parents=True, exist_ok=True)
-        at = base
+        out.parent.mkdir(parents=True, exist_ok=True)
+        stage = Path(tempfile.mkdtemp(prefix=f".{out.name}.tmp.", dir=str(out.parent)))
+        os.chmod(stage, 0o755)
+
+        at = HEADER + info["entry"] * info["entry_size"]
         rows = []
-        for n in NAMES:
-            nbytes = sizes[n]
-            data = read_area(ufd, extents, at, nbytes)
+        for n in info["names"]:
+            nbytes = info["sizes"][n]
+            dest = stage / f"{n}.img"
+            got = extract_image(ufd, info["extents"], at, nbytes, dest)
             at += nbytes
-            got = hashlib.sha256(data).hexdigest()
-            if got != wants[n]:
-                die(3, f"{n}: SHA-256 {got} does not match saved {wants[n]} (store damaged or state stale)")
-            p = out / f"{n}.img"
-            tmp = p.with_suffix(".img.tmp")
-            tmp.write_bytes(data)
-            os.chmod(tmp, 0o644)
-            os.replace(tmp, p)
+            if got != info["wants"][n]:
+                die(3, f"{n}: SHA-256 {got} does not match saved {info['wants'][n]} (store damaged or state stale)")
+            os.chmod(dest, 0o644)
             rows.append((n, nbytes, got))
-            print(f"extracted {p} ({nbytes} bytes, sha256 {got})")
-        (out / "SHA256SUMS").write_text("".join(f"{h}  {n}.img\n" for n, _, h in rows))
-        os.chmod(out / "SHA256SUMS", 0o644)
-        print(f"store entry {entry} from {a.userdata} -> {out} (dtbo not in store; left untouched)")
+            print(f"extracted {out / f'{n}.img'} ({nbytes} bytes, sha256 {got})")
+        manifest = stage / "SHA256SUMS"
+        manifest.write_text("".join(f"{h}  {n}.img\n" for n, _, h in rows))
+        os.chmod(manifest, 0o644)
+        install_output(stage, out)
+        stage = None
+        layout = "legacy (no vendor_boot in store)" if info["sizes"]["vendor_boot"] == 0 else "full"
+        print(
+            f"store entry {info['entry']} from {userdata} -> {out} "
+            f"({layout}; dtbo not in store, left untouched)"
+        )
     except OSError as e:
-        die(3, f"read {a.userdata}: {e}")
+        die(3, f"read {userdata}: {e}")
     finally:
         os.close(ufd)
+        if stage is not None:
+            shutil.rmtree(stage, ignore_errors=True)
+
 
 if __name__ == "__main__":
     main()
