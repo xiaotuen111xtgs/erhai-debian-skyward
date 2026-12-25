@@ -93,9 +93,11 @@ pipeline is preserved in `OBSOLETE/debian13-backports/`.
 
 ## Release assets
 
-`tools/release-assets.sh` builds/splits `release-assets/*`; the 2.4 GB zip is
-split at 1800 MiB into `<2 GiB` parts. 1.1.0 assets and hashes:
-`release/ASSETS-1.1.0.md`; 1.1.1: `release/ASSETS-1.1.1.md`.
+1.1.x release assets are assembled from `build/pack/` (zip/manifest),
+`update-packs/dist/` (update packs), `release-1.1.x/assets` (split at 1800 MiB
+into `<2 GiB` parts, scripts/media tarballs, shared recovery/backup/tools assets)
+and recorded in `release/ASSETS-1.1.0.md` / `release/ASSETS-1.1.1.md`.
+`tools/release-assets.sh` is the 1.0.0-era helper kept for history.
 
 ## OBSOLETE
 

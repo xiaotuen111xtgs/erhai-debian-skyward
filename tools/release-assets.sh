@@ -1,5 +1,7 @@
 #!/bin/sh
-# Assemble, verify and upload the GitHub release assets.
+# Assemble, verify and upload the GitHub release assets (1.0.0-era helper;
+# 1.1.x release assets are assembled from build/pack + update-packs/dist +
+# release-1.1.x/assets and documented in release/ASSETS-1.1.x.md).
 # SPDX-License-Identifier: GPL-2.0-only
 #
 #   tools/release-assets.sh prepare
