@@ -4,11 +4,11 @@ This describes the **1.1.x Debian forky releases** (1.1.0 / 1.1.1). The 1.0.0 De
 flashing; unlocking/flashing/partitioning can wipe data. Keep a backup of
 Android and of important files.
 
-## 1. Requirements
+## 1. Requirements and suggestions
 
 - OnePlus Pad 2 Pro (`erhai` / OPD2413), unlocked bootloader.
-- A **LineageOS 24 vendor/boot stack** as the installed Android system. The
-  Skyward recovery in this release is built for that stack.
+- A **LineageOS 24 vendor/boot stack** as the installed Android system is ***suggested***. The
+  Skyward recovery in this release is built for that stack. For ColorOS or other custom ROM users, use it carefully since no test was implemented beyond LineageOS 24.
 - `adb`/`fastboot` on a host; KernelSU root on Android for copying files
   (optional if Skyward's own ADB is root).
 - The release assets from the [Releases page](https://github.com/xiaotuen111xtgs/erhai-debian-skyward/releases):
@@ -40,7 +40,7 @@ The 8 GB rootfs image is inside the zip; there is no separate rootfs download.
 
 ## 3. Back up Android and know your slot
 
-Use the Android-side helper (root), or copy the four active-slot partitions:
+Use the Android-side helper (root), or copy the four active-slot partitions (boot.img, init_boot.img, dtbo.img, and vendor_boot.img):
 
 ```sh
 adb push erhai-dualboot-scripts/skyward-backup-android /data/local/tmp/
@@ -62,6 +62,9 @@ fastboot getvar current-slot
 
 Use the reported suffix in every fastboot command (`boot_a` or `boot_b`).
 Our switch script detects the slot automatically and supports both.
+
+
+
 
 ## 4. Flash the Skyward recovery and install Debian
 
@@ -114,7 +117,7 @@ If the import fails, send `/run/erhai-sensors-persist.log` and
 `journalctl -b -u erhai-sensors-import-persist.service -u erhai-sensors-gate.service`.
 
 ## 6. Return to Android
-
+Import your boot.img, init_boot.img, dtbo.img, vendor_boot.img to /usr/share/erhai-dualboot/android-custom in Debian so that you can reboot back to your Android.
 ```sh
 sudo skyward-to-android --dry-run     # plan only, writes nothing
 sudo skyward-to-android               # write + verify + clear Skyward state + reboot
