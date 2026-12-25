@@ -1,109 +1,113 @@
-# Building
+# Building — Debian forky (1.1.x)
 
-The release is built from the delta in this repository plus the upstream Ubuntu
-erhai inputs. This page documents the pipeline and what is intentionally not
-committed. The full engineering record is in
-[BUILD_REPORT.md](../BUILD_REPORT.md) and
-[../release/evidence/](../release/evidence/).
+The 1.1.x rootfs targets **Debian forky (testing, Debian 14)** using standard
+`forky` / `forky-updates` / `forky-security` suites only. There are **no
+backports and no package-version pins** in the active builder. The old Debian 13
+pipeline is preserved in `OBSOLETE/debian13-backports/`.
 
 ## Inputs
 
-| Input | Where to get it | Committed? |
+| Input | Where | Committed? |
 |---|---|---|
-| Ubuntu 26.04 erhai port (setup boot image, rootfs, kernel, `vendor_boot`, firmware/modules, upstream scripts) | <https://github.com/yzddmr6/onepluspad-2pro-mainline> (v1.0.2 inputs) | Kernel source `build/linux-sm8750` is included; the Ubuntu base tree/firmware/modules are not |
-| Debian 13 arm64 base rootfs | `mmdebstrap` (`build/rootfs-work/build-rootfs.sh`, package list in `build/rootfs-work/packages-installed.tsv`) | No (recreate with `mmdebstrap`) |
-| LineageOS 24 stock boot/init/vendor/dtbo | `android-backup/` in release or your own backup | No; release `android-backup.tar.zst` |
-| Skyward source | AHin16/Skyward `0.6.1_Hinser` + `build/skyward-ours` (fork) + `skyward-vendor-boot.patch` | Fork source included (minus `target/` and `slides/`) |
-| Android kernel/source | `build/linux-sm8750` | Yes (51 MB source; unmodified Ubuntu kernel source) |
-| Release binaries (zip/rootfs/recovery) | GitHub release assets | No; release assets |
+| Ubuntu erhai kernel/boot/vendor_boot/DTB | upstream [onepluspad-2pro-mainline](https://github.com/yzddmr6/onepluspad-2pro-mainline); `build/boot-assets/` locally | No (release zip / upstream) |
+| Debian forky base | `mmdebstrap` (`build/rootfs-work/`) | No (rebuild) |
+| erhai overlay (firmware/modules/userspace) | `build/overlay` (modules/firmware excluded from git; config/scripts included) | Delta only |
+| Android restore set | `android-backup.tar.zst` release asset / `build/scripts/android-backup/` | No |
+| Skyward fork | `build/skyward-ours` + `skyward-vendor-boot.patch` | Yes (source) |
+| Kernel media patches (1.1.1) | `build/media/patches/` + `build/media/kernel/` | Yes |
+| Release binaries | GitHub release assets | No |
 
-`build/overlay` in git contains the **configuration/scripts/units/udev/sysfs
-delta**, but the large firmware tree (`overlay/usr/lib/firmware`, ~763 MiB) and
-kernel modules (`overlay/usr/lib/modules`, ~98 MiB) are excluded. Populate them
-from the upstream Ubuntu rootfs before running `install-overlay.sh`; otherwise use
-the prebuilt release.
+## Build steps
 
-## Pipeline
-
-1. **Debian base** (on a Debian 13 host/arm64 chroot):
+1. **Base rootfs**:
    ```sh
-   # see build/rootfs-work/build-rootfs.sh, hooks/, packages-installed.tsv
-   build/rootfs-work/build-rootfs.sh
+   cd build/rootfs-work
+   echo dsh | sudo -S ./build-rootfs.sh
+   # default SUITE=forky; output build/forky-rootfs (override with ROOTFS=DIR)
    ```
-   Installs Debian trixie + backports (Mesa 26.1.6, PipeWire/WirePlumber,
-   libcamera 0.7/0.8, tuned/tuned-ppd, GNOME 48, etc.). No Debian kernel is
-   installed; the Ubuntu kernel is booted unchanged.
-2. **Overlay**:
+   - `SUITE` selects the Debian suite; `UPDATE_SUITE`/`SECURITY_SUITE` default to
+     `${SUITE}-updates`/`${SUITE}-security` (sid: empty; stable: **stable-updates /
+     stable-security** — the future Debian 14 stable switch). No backports.
+   - 1209 packages in the 1.1.0 build (4.62 GB tree); qcom-va-driver, ffmpeg,
+     gstreamer1.0-dav1d, lz4, gnome-terminal, gnome-shell, ptyxis were installed
+     after the base for the 1.1.0 image (add them to `packages.list` for future
+     builds; the active list now has them).
+   - Note: mmdebstrap's forky customize hook hit read-only `/proc`/`/sys`; the
+     hook now uses `mkdir -p` for those and was re-run on the 1.1.0 tree. A fresh
+     build with the fixed hook should complete in one pass.
+2. **Overlay**: `sudo build/overlay/install-overlay.sh --root <rootfs>` is
+   invoked by `build/build-rootfs-image.sh`. It installs sensors/audio/camera/
+   GNOME 51 extensions/tuned/units and compiles schemas/hwdb. No private
+   iio-sensor-proxy or custom Iris VA driver: forky provides both natively
+   (`iio-sensor-proxy` 3.9 + libssc2, `qcom-va-driver` 1.1.0).
+3. **Image**:
    ```sh
-   # copy firmware/modules from the Ubuntu rootfs into build/overlay if absent
-   sudo build/overlay/install-overlay.sh --root build/debian-rootfs
+   echo dsh | sudo -S env ROOTFS=$PWD/build/forky-rootfs IMG=$PWD/build/rootfs-forky.img \
+     bash build/build-rootfs-image.sh
    ```
-   Applies the erhai userspace stack (sensors, audio UCM, camera, display power,
-   Pogo/pen udev/hwdb, tuned profiles, unit enablement), chooses the camera IPA
-   variant, creates state dirs, sysusers/tmpfiles, schemas/hwdb.
-3. **Build image**:
+   Creates an 8,000,000,000-byte ext4 image (`erhai-debian`, UUID
+   `8f43c5a2-…`), installs scripts/matrix/first-boot helpers/Android backup set.
+   No Mesa binary patch is applied (forky native).
+4. **Verify**:
    ```sh
-   sudo build/build-rootfs-image.sh
+   echo dsh | sudo -S python3 build/verify/verify_rootfs.py --root build/forky-rootfs --img build/rootfs-forky.img
+   python3 build/verify/verify_gnome_extensions.py --rootfs build/forky-rootfs
+   # optional QEMU userspace boot (needs erhai kernel + virtio):
+   echo dsh | sudo -S env KERNEL=build/boot-assets/kernel-7.4.0-rc2-erhai \
+     IMG=build/rootfs-forky.img VENDOR_RAMDISK=build/vendor_ramdisk/ramdisk.cpio \
+     bash build/verify/test-debian-qemu.sh
    ```
-   Installs switch/diagnostic scripts, Android backup set, compat matrix,
-   first-boot helpers, and **pre-applies the Mesa A830 chip-ID patch** (originals
-   kept under `/var/lib/erhai/mesa-a830-backup/`). Creates `build/rootfs.img`
-   (8,000,000,000 bytes; ext4 label `erhai-debian`).
-   Verify:
-   ```sh
-   python3 build/verify/verify_rootfs.py     # expect 68/68
-   sudo build/verify/test-debian-qemu.sh     # expects result=ok + login prompt
-   ```
-4. **init_boot**: `build/initramfs/root` is the custom BusyBox `/init` plus
-   `mknewc.py`; raw template `build/initramfs/init_boot.img` (3.6 MiB) and
-   Skyward-wrapped `init_boot-with-skyward.img` are included. Rebuild with the
-   AOSP `build/tools/mkbootimg/mkbootimg.py` (v4, ramdisk-only, LZ4 legacy) and/or
-   `magiskboot`; verify with `build/verify/verify_boot.py`. **Never
-   fastboot-flash the raw template for Debian** — Skyward wraps it with
-   `skyward/map` + per-install `system.toml`.
+   1.1.0 results: **rootfs 88/88**, **GNOME 51 extensions 18/18**, package
+   **21/21**, e2fsck clean. The QEMU log uses the *erhai* kernel from the Ubuntu
+   boot image (`build/boot-assets/kernel-7.4.0-rc2-erhai`), not the stock
+   Android `build/kernel`.
 5. **Package**:
    ```sh
-   build/pack/build-skyward-pack.sh build/rootfs.img
-   python3 build/verify/verify_package.py    # expect 19/19
+   PACKAGE_NAME=debian14-forky-skyward-erhai-1.1.0 DISTRO_NAME='Debian 14 (forky)' \
+   DISTRO_VERSION='14 (forky)' DISTRO_CODENAME=forky \
+   OUT=$PWD/build/pack/debian14-forky-skyward-erhai-1.1.0.zip \
+   MANIFEST=$PWD/build/pack/debian14-forky-skyward-erhai-1.1.0.manifest.json \
+   build/pack/build-skyward-pack.sh build/rootfs-forky.img
+   python3 build/verify/verify_package.py --zip ... --manifest ... --rootfs ...
    ```
-   The zip contains `system.toml`, Ubuntu `boot.img`/`vendor_boot.img`, custom
-   `init_boot.img`, `rootfs.img` and a manifest.
-6. **Skyward recovery**: `build/skyward-ours` is the vendor_boot-aware fork;
-   `skyward-vendor-boot.patch` is the delta against AHin16 `0.6.1_Hinser`. Build
-   the Rust recovery with its own toolchain/README; the tested binary is the
-   release `skyward_erhai_los24_vendor.img`.
-7. **Tests**:
+   `system.toml` id `debian`, name `Debian 14 (forky)`, version `14 (forky)`.
+6. **Update packs** (see `update-packs/README.md`):
    ```sh
-   sh build/scripts/tests/run-tests.sh        # 826 checks / 9 files
-   build/verify/test-sensor-import.sh         # 15 checks
-   build/verify/test-bt-address-bind.sh       # Python 3.13/3.14 bind check
+   cd update-packs
+   ./build-update-pack.sh 1.0.0 1.1.0   # scripts + forky overlay + dist-upgrade helper
+   ./build-update-pack.sh 1.1.0 1.1.1   # scripts + forky overlay (media/camera/Skyward)
    ```
-   `test-real-images.sh` needs the big Android images (release
-   `android-backup.tar.zst` or upstream payload); they are not committed.
-8. **Release assets**:
-   ```sh
-   tools/release-assets.sh prepare            # splits the zip, archives, checksums
-   GH_TOKEN=... tools/release-assets.sh upload v1.0.0
-   ```
-   See [release/ASSETS.md](../release/ASSETS.md) and
-   [release-notes/v1.0.0.md](../release-notes/v1.0.0.md).
+7. **1.1.1 media/kernel**:
+   - `build/media/REPORT.md` has the codec matrix and exact changes.
+   - `qcom-va-driver` 1.1.0 + `qcom-va-driver-tests` + FFmpeg + GStreamer dav1d;
+     `erhai-media-diag` probe.
+   - AV1 kernel patches `build/media/patches/0001..0003` apply to the pinned
+     erhai kernel `e87020348141086978e542fcd9661fbf4359e82a`. A patched
+     `qcom-iris.ko` (262 KB stripped; same vermagic; same 149 undefined symbols
+     as stock; no MODVERSIONS/module signing) is built in `build/media/kernel/`;
+     the stock module is kept for `erhai-media-av1 disable`.
+   - `build/media/kernel/REPORT.md`/logs record the build; hardware AV1
+     qualification needs `qcom-va-driver-tests`/`erhai-media-diag` on device.
+8. **Camera/flashlight/Skyward** (1.1.1): `build/camera/REPORT.md`,
+   `build/skyward-detect/REPORT.md`; scripts in `build/scripts/`.
 
-## Not fully turnkey from git alone
+## Release assets
 
-The 8 GB rootfs, the 2.34 GB zip, Ubuntu base tree/firmware/modules, the
-LineageOS payload and the per-device SSC registry are too large or
-machine-specific to commit. The repo contains all **our** source, configs,
-scripts, tests, patches and the unmodified kernel source; binary inputs come from
-the upstream release and the published assets. For most users, use the release
-images rather than rebuilding.
+`tools/release-assets.sh` builds/splits `release-assets/*`; the 2.4 GB zip is
+split at 1800 MiB into `<2 GiB` parts. 1.1.0 assets and hashes:
+`release/ASSETS-1.1.0.md`; 1.1.1: `release/ASSETS-1.1.1.md`.
+
+## OBSOLETE
+
+Debian 13 (trixie) backports are not built anymore. Old builder, pins, Mesa
+26.1.6 patch, private iio backport, custom erhai-iris-vaapi, old verifiers and
+studies live in `OBSOLETE/debian13-backports/`; the 1.0.0 release stays online.
 
 ## Reproducibility notes
 
-- Rootfs `build/rootfs.img`: `c7462de3…` was the 19:09 build; the 19:36 release
-  image is `f9a04f77…6ef7` (force default, probe fixes, sensor hardening). Exact
-  hashes are in `release/SHA256SUMS` and `release/evidence/rootfs-report.md`.
-- Package `build/pack/debian13-skyward-erhai.zip`: `95465d67…bb7b`, 2,342,268,661 B.
-- Rootfs verify 68/68; package 19/19; QEMU to login with image unchanged; tests
-  826/9; sensor import 15; BT bind test both Python versions.
-- Timestamps/UIDs in the ext4 image are deterministic from the build host; use
-  the release hashes for the published artifact.
+- 1.1.0 rootfs: `d1575cc2105d5ec2eab9c2520300b4662ba64a37644b0b1a0f41e0a88e15725e`
+  (8,000,000,000 B); zip: `c40f94b59a261c52e98397f2afcc7999a047e10cf207a51aefb9150665181401`.
+- 1.1.1 adds media/camera/Skyward changes and rebuilds the image/zip; hashes are
+  in its release notes.
+- Build timestamps/UIDs are deterministic from the build host; verify against the
+  published hashes.

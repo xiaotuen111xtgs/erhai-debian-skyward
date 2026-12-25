@@ -46,7 +46,12 @@ export class KimMenu extends PopupMenu.PopupMenu {
             this._addPropertyItem(property);
         }
         if (properties.length > 0) {
-            this.open(true);
+            // GNOME Shell 51 changed PopupMenu.open()/close() to take a
+            // params object ({animate, fadeOnly}) instead of the old
+            // boolean/bitmask. Calling open() without arguments is valid on
+            // 48-51: 51 defaults animate=true, while 48-50 treat the missing
+            // argument as "no animation" but still open reliably.
+            this.open();
         }
     }
 

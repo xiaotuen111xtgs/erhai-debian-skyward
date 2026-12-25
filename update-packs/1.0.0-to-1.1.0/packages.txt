@@ -1,0 +1,4 @@
+qcom-va-driver
+ffmpeg
+gstreamer1.0-dav1d
+lz4

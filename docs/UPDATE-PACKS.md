@@ -1,0 +1,62 @@
+# Update packs
+
+Update packs update scripts and the forky overlay delta without a full reinstall.
+They are **not** full rootfs images; the release zip is the clean install path.
+
+| Pack | From | To | Default | Optional |
+|---|---|---|---|---|
+| `erhai-update-pack-1.0.0-to-1.1.0.tar.gz` | 1.0.0 (Debian 13 trixie) | 1.1.0 (Debian forky) | `--scripts-only` | `--dist-upgrade-forky --yes` (in-place trixie→forky) |
+| `erhai-update-pack-1.1.0-to-1.1.1.tar.gz` | 1.1.0 (forky) | 1.1.1 (forky) | scripts + forky overlay | `--scripts-only`, `--dry-run`, `--root DIR` |
+
+## 1.0.0 → 1.1.0
+
+```sh
+tar -xzf erhai-update-pack-1.0.0-to-1.1.0.tar.gz
+cd erhai-update-pack-1.0.0-to-1.1.0
+./install.sh --scripts-only            # safe: tools/matrix only; rootfs stays Debian 13
+sudo ./erhai-dist-upgrade-forky --yes  # opt-in: trixie→forky in place
+# or: sudo ./install.sh --dist-upgrade-forky --yes
+sudo ./erhai-dist-upgrade-forky --dry-run
+```
+
+- Back up apt state → `/var/backups/erhai-update-1.0.0-to-1.1.0-<stamp>/` (not a
+  filesystem snapshot), remove trixie pin/backports, write forky/-updates/-security,
+  `apt-get full-upgrade`, purge trixie-only packages (`gstreamer1.0-vaapi`,
+  `gnome-session-xsession`, `libcamera0.7`), remove Mesa 26.1.6 fix/private iio,
+  install qcom-va-driver/ffmpeg/dav1d/lz4, overlay + scripts, reboot.
+- Needs ≥6 GiB free on `/` and 20–40 min; 16 GB+ Skyward area recommended. Keep
+  AC power. The kernel/boot/vendor_boot/dtbo/init_boot are unchanged.
+- **Safer**: fresh 1.1.0 Skyward install. In-place conversion is verified with
+  `--convert-only` and apt simulation in a copy of the 1.0.0 rootfs; the full
+  install is a device test.
+- `--scripts-only` keeps Debian 13 (and its Mesa fix); install 1.1.1 pack later
+  for media/camera/Skyward features (1.1.1 pack expects forky for its overlay;
+  on Debian 13 use `--scripts-only`).
+
+## 1.1.0 → 1.1.1
+
+```sh
+tar -xzf erhai-update-pack-1.1.0-to-1.1.1.tar.gz
+cd erhai-update-pack-1.1.0-to-1.1.1
+sudo ./install.sh            # scripts + overlay (media/camera/Skyward, AV1 module, defaults)
+./install.sh --scripts-only  # scripts only
+./install.sh --dry-run
+```
+
+- Replaces the forky overlay delta (including the patched `qcom-iris.ko` and stock
+  backup), installs `erhai-camera-diag`, `erhai-flashlight-diag`, `erhai-media-diag`,
+  updated `skyward-to-android`/`skyward-store-extract`, `erhai-torch-state`, matrix.
+- Keeps the 1.1.0 package base; installs `qcom-va-driver-tests`/`lz4` if missing.
+  AV1 module can be reverted with `sudo erhai-media-av1 disable` (stock module
+  backup shipped) and re-enabled with `enable`; reboot.
+- Backups of replaced files: `/var/backups/erhai-update-1.1.0-to-1.1.1/`.
+- No kernel/boot/slot changes; the kernel is unchanged (only the `qcom-iris.ko`
+  media module is replaced/backed up).
+
+## Verification
+
+`update-packs/verify-update-packs.sh` (see `release/evidence/update-pack-*.log`):
+builds both packs, verifies SHA256SUMS, installs each into offline fixtures,
+checks installed scripts/syntax/matrix, runs `--dry-run`/`--convert-only` for the
+1.0.0 pack, and checks the apt source conversion in a copy of the 1.0.0 rootfs.
+Full in-place `apt full-upgrade` and hardware media/camera tests are device tests.

@@ -1,5 +1,45 @@
 # Changelog
 
+## v1.1.0 — 2026-12-25 (Debian forky)
+
+First **Debian forky (testing, Debian 14)** release, replacing Debian 13 trixie +
+backports.
+
+### Changed / added
+
+- Builder targets forky (`SUITE`/`UPDATE_SUITE`/`SECURITY_SUITE`, default forky);
+  standard forky/-updates/-security only, no backports/pins/Default-Release.
+- Forky native stack: GNOME 51, Mesa 26.3.2 (A830 native, no binary patch),
+  libcamera 0.8 only, PipeWire 1.6.12, WirePlumber 0.5.21, iio-sensor-proxy 3.9 +
+  libssc2, qcom-va-driver 1.1.0, FFmpeg 9.1, GStreamer 1.28, Python 3.14.
+- `OBSOLETE/`: trixie rootfs-work/pins/logs, Mesa 26.1.6 A830 patch, private
+  iio-sensor-proxy backport, custom erhai-iris-vaapi driver, old verifiers.
+- GNOME 51 extensions: metadata 48–52, erhai-torch/charge-indicator verified,
+  kimpanel patched; dynamic GNOME verifier (`verify_gnome_extensions.py`).
+- Version-agnostic verifiers: rootfs 88/88, package 21/21, GNOME 18/18; no exact
+  package versions; capability floors only (Mesa ≥26.3, GNOME ≥50).
+- Camera root cause identified: Debian 13 PipeWire/libcamera 0.7 vs IPA 0.8 split
+  (forky 0.8-only); XDP/WirePlumber ordering remains a log-receiver target.
+- forky GDM 51 `XorgEnable=false` alongside legacy `WaylandEnable=true`.
+- Update pack 1.0.0→1.1.0 (`--scripts-only` default, opt-in
+  `--dist-upgrade-forky --yes` with apt-state backup, source conversion and
+  fail-closed handling).
+- 1.1.0 rootfs image `d1575cc2…`, zip `c40f94b5…` (2,388,368,599 B), QEMU boot
+  to login in 40 s (erhai 7.4 kernel), image byte-identical after boot.
+- 1.1.0 does **not** yet include media matrix/AV1 kernel module, camera/flashlight
+  log receivers or Skyward auto-detect; those are v1.1.1.
+
+### Known issues
+
+- **Pogo keyboard/touchpad and touch pen: unknown/untested**.
+- Sensors use distro iio 3.9 + stock libssc2 (stream-delivery tuning no-op); verify.
+- Camera front / Snapshot portal, media hardware, and forky hardware re-test are
+  pending on-device verification.
+- `erhai-physical-platform.service` still fails (early-initramfs VM identity).
+- Ubuntu-only: snapd/Snap, GunyahVM, qcom NPU, Resources, erhai APT/apps/kernel/
+  firefox.
+
+
 ## v1.0.0 — 2026-12-24
 
 First public release: Debian 13 (trixie) arm64 + Skyward dual boot for the

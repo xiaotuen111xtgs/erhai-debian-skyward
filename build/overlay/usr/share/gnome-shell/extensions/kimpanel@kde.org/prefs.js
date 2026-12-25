@@ -45,7 +45,9 @@ class KimpanelPrefsWidget extends Adw.PreferencesPage {
 
 
 export default class KimpanelExtensionPreferences extends ExtensionPreferences {
-    getPreferencesWidget() {
-        return new KimpanelPrefsWidget(this.getSettings());
+    // Modern (GNOME 45-51) API; getPreferencesWidget() still works on 51 but
+    // forky's kimpanel package already uses fillPreferencesWindow().
+    fillPreferencesWindow(window) {
+        window.add(new KimpanelPrefsWidget(this.getSettings()));
     }
 }

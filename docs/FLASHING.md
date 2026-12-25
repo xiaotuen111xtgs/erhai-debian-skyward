@@ -1,6 +1,6 @@
 # Flashing and installing
 
-This describes the **v1.0.0 release** (2026-12-24). Read the whole page before
+This describes the **1.1.x Debian forky releases** (1.1.0 / 1.1.1). The 1.0.0 Debian 13 flow is historical; see `release-notes/v1.0.0.md`. Read the whole page before
 flashing; unlocking/flashing/partitioning can wipe data. Keep a backup of
 Android and of important files.
 
@@ -12,7 +12,7 @@ Android and of important files.
 - `adb`/`fastboot` on a host; KernelSU root on Android for copying files
   (optional if Skyward's own ADB is root).
 - The release assets from the [Releases page](https://github.com/xiaotuen111xtgs/erhai-debian-skyward/releases):
-  - `debian13-skyward-erhai.zip.part-00` + `part-01`
+  - `debian14-forky-skyward-erhai-1.1.0.zip.part-00` + `part-01` (or 1.1.1)
   - `skyward_erhai_los24_vendor.img`
   - `android-backup.tar.zst` (stock LOS24 boot/init/vendor/dtbo restore set)
   - `init_boot.img` (**template only — never fastboot-flash it**)
@@ -28,9 +28,9 @@ Android and of important files.
 
 ```sh
 sha256sum -c SHA256SUMS.assets
-cat debian13-skyward-erhai.zip.part-00 debian13-skyward-erhai.zip.part-01 > debian13-skyward-erhai.zip
-sha256sum debian13-skyward-erhai.zip
-# 95465d672706f04568a7963e88a71c0d01cfd655196a4fcc9710e0f85dacbb7b
+cat debian14-forky-skyward-erhai-1.1.0.zip.part-00 debian14-forky-skyward-erhai-1.1.0.zip.part-01 > debian14-forky-skyward-erhai-1.1.0.zip
+sha256sum debian14-forky-skyward-erhai-1.1.0.zip
+# 1.1.0: c40f94b59a261c52e98397f2afcc7999a047e10cf207a51aefb9150665181401
 
 zstd -dc android-backup.tar.zst | tar -xf -
 sha256sum -c android-backup/SHA256SUMS
@@ -81,7 +81,7 @@ In Skyward:
 3. Choose the root area size. The image is 8,000,000,000 bytes; **16 GB or
    larger is recommended** so `erhai-growroot` can grow the ext4 filesystem.
 4. Wait for write + read-back; do not interrupt power.
-5. **Dual boot → Debian 13**. Skyward saves Android's full boot set
+5. **Dual boot → Debian 14 (forky)**. Skyward saves Android's full boot set
    (`boot` + `init_boot` + `vendor_boot`) and writes Debian's set.
 
 First boot: Debian starts systemd + GDM. Login:
@@ -171,3 +171,24 @@ into an older install, also copy `compat/matrix.json` (see
   not ported); it is outside the 40-row hardware table.
 - GNOME 48 vs Ubuntu GNOME 50 behaviour gaps (auto-brightness curve, brightness
   persistence, power-key lock, external touch mapping, tablet OSK).
+
+
+## 10. Update packs and forky notes
+
+- **1.0.0 (Debian 13) users**: `erhai-update-pack-1.0.0-to-1.1.0.tar.gz`.
+  `--scripts-only` updates tools and keeps Debian 13; `sudo ./erhai-dist-upgrade-forky --yes`
+  converts trixie→forky in place (backup, 20–40 min, ≥6 GiB free; fresh 1.1.x install
+  is safer). See [UPDATE-PACKS.md](UPDATE-PACKS.md).
+- **1.1.0 users**: `erhai-update-pack-1.1.0-to-1.1.1.tar.gz` adds media/camera/Skyward
+  updates without changing the forky base.
+- **Forky targets**: GNOME 51, Mesa 26.3.2 (A830 native; no binary patch), libcamera 0.8,
+  iio-sensor-proxy 3.9 + libssc2, qcom-va-driver 1.1.0. No backports/pins.
+- **Sensors**: forky uses distro iio 3.9; if `ssccli`/`monitor-sensor` fail, run
+  `sudo /usr/local/sbin/erhai-import-sensors-from-persist && sudo reboot` and send logs.
+- **Camera**: `sudo erhai-camera-diag --target all --launch snapshot`; flashlight:
+  `sudo erhai-camera-diag --target flashlight`; see [CAMERA.md](CAMERA.md).
+- **Return to Android**: 1.1.1 auto-detects Skyward's saved Android boot set from raw
+  userdata and refuses to silently overwrite it with stock images; `--dry-run` shows
+  the source; explicit `--no-store`/`--allow-bundled`/`--from` override.
+- **Future stable**: when Debian 14 releases, build with `SUITE=stable`; no active
+  script pins versions.

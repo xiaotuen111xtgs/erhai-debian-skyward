@@ -1,0 +1,216 @@
+#!/usr/bin/env python3
+"""Read-only snapshot of the erhai torch extension + rear flash LEDs.
+
+Intended for the camera/flashlight log receiver (erhai-camera-diag /
+erhai-flashlight-diag / erhai-hw-diag) and manual diagnostics.  It never writes
+sysfs or D-Bus state; it only collects evidence:
+
+  * installed GNOME Shell version and erhai-torch metadata
+  * runtime extension state (D-Bus org.gnome.Shell.Extensions / gnome-extensions)
+  * effective org.gnome.shell extension GSettings
+  * /sys/class/leds flash/torch LED attributes
+  * short, read-only shell/logind/journal excerpts
+
+Run as root on the tablet (it switches to user 'erhai' for session D-Bus and
+gsettings) or as erhai in the graphical session:
+
+    sudo erhai-torch-state.py | tee torch-state.json
+    erhai-torch-state.py --sample-before /tmp/before.json
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+UUID = 'erhai-torch@erhai.local'
+LED_ATTRS = [
+    'brightness', 'max_brightness',
+    'flash_brightness', 'flash_strobe', 'flash_timeout', 'flash_fault',
+    'max_flash_brightness', 'max_flash_timeout',
+]
+# Mirrors erhai-torch@erhai.local/extension.js (physical torch behaviour).
+EXPECTED = {
+    'MAX_LEVEL': 0.8,                 # slider top -> 80% of max_brightness
+    'DEFAULT_ON_FRACTION': 0.33,      # icon click from off
+    'PACE_MS': 90,                    # at most one LED write per tick
+    'SETTLE_MS': 220,                 # drag settles before writes start
+    'POLL_SECONDS': 2,                # external writes sync back within 2 s
+    'PRESETS': {'Maximum': 1.0, 'High': 0.75, 'Medium': 0.40, 'Low': 0.15, 'Off': 0.0},
+}
+
+
+def read_text(path, limit=4096):
+    try:
+        data = Path(path).read_text(errors='replace')
+        return data[:limit].strip()
+    except OSError:
+        return None
+
+
+def run(argv, timeout=8):
+    try:
+        p = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                           stderr=subprocess.STDOUT, timeout=timeout)
+        return {'rc': p.returncode, 'out': p.stdout.decode('utf-8', 'replace')[:8192]}
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return {'rc': -1, 'out': f'{type(e).__name__}: {e}'}
+
+
+def session_prefix(user):
+    """Return (argv_prefix, env) for commands that must run in the user session."""
+    if user and os.geteuid() == 0:
+        uid = None
+        for line in read_text('/etc/passwd', 65536).splitlines() if read_text('/etc/passwd', 65536) else []:
+            parts = line.split(':')
+            if len(parts) > 2 and parts[0] == user:
+                uid = parts[2]
+                break
+        uid = uid or '1000'
+        runtime = f'/run/user/{uid}'
+        return (['runuser', '-u', user, '--', 'env',
+                 f'XDG_RUNTIME_DIR={runtime}',
+                 f'DBUS_SESSION_BUS_ADDRESS=unix:path={runtime}/bus'],
+                {'XDG_RUNTIME_DIR': runtime, 'DBUS_SESSION_BUS_ADDRESS': f'unix:path={runtime}/bus'})
+    return ([], dict(os.environ))
+
+
+def collect_leds(leds_dir):
+    out = {'dir': str(leds_dir), 'exists': Path(leds_dir).is_dir(), 'leds': {}}
+    if not Path(leds_dir).is_dir():
+        return out
+    for d in sorted(Path(leds_dir).iterdir()):
+        if not re.search(r'flash|torch', d.name, re.I):
+            continue
+        entry = {}
+        for attr in LED_ATTRS:
+            entry[attr] = read_text(d / attr)
+        try:
+            entry['device'] = os.path.realpath(d / 'device')
+        except OSError:
+            entry['device'] = None
+        out['leds'][d.name] = entry
+    out['both_extension_leds_present'] = all(
+        n in out['leds'] for n in ('white:flash-0', 'white:flash-1'))
+    return out
+
+
+def collect_extension(ext_dir, prefix, env, no_session, no_journal):
+    info = {'uuid': UUID, 'metadata_path': str(ext_dir / UUID / 'metadata.json')}
+    meta = read_text(ext_dir / UUID / 'metadata.json')
+    if meta:
+        try:
+            m = json.loads(meta)
+            info['metadata'] = {k: m.get(k) for k in
+                                ('uuid', 'name', 'description', 'shell-version', 'version')}
+        except json.JSONDecodeError as e:
+            info['metadata_error'] = str(e)
+    else:
+        info['metadata_error'] = 'metadata.json not found'
+
+    if no_session:
+        return info
+    info['gsettings'] = {}
+    for key in ('enabled-extensions', 'disabled-extensions', 'disable-user-extensions',
+                'disable-extension-version-validation'):
+        r = run(prefix + ['gsettings', 'get', 'org.gnome.shell', key])
+        info['gsettings'][key] = r['out'] if r['rc'] == 0 else {'error': r['out'].strip()}
+    r = run(prefix + ['gnome-extensions', 'info', UUID])
+    info['gnome_extensions_info'] = {'rc': r['rc'], 'out': r['out'].strip()}
+    state = {}
+    for line in r['out'].splitlines():
+        if ':' in line and not line.startswith(' '):
+            continue
+        m = re.match(r'^\s+(Enabled|State|Version|Path|Name):\s*(.+?)\s*$', line)
+        if m:
+            state[m.group(1).lower()] = m.group(2)
+    info['parsed_state'] = state
+    r = run(prefix + ['gdbus', 'call', '--session', '--dest', 'org.gnome.Shell.Extensions',
+                      '--object-path', '/org/gnome/Shell/Extensions',
+                      '--method', 'org.gnome.Shell.Extensions.GetExtensionInfo', UUID])
+    info['dbus_get_extension_info'] = {'rc': r['rc'], 'out': r['out'].strip()}
+    if r['rc'] == 0:
+        m = re.search(r"'state': <([0-9.]+)>", r['out'])
+        if m:
+            info['state'] = int(float(m.group(1)))
+    return info
+
+
+def collect_logs(prefix, no_session, no_journal):
+    out = {}
+    dmesg = run(['dmesg'])
+    if dmesg['rc'] == 0:
+        lines = [l for l in dmesg['out'].splitlines()
+                 if re.search(r'leds[-_]?qcom[-_]?flash|pm8550.*flash|flash.*led|white:flash', l, re.I)]
+        out['dmesg_flash'] = lines[-20:]
+    out['module_loaded'] = Path('/sys/module/leds_qcom_flash').exists()
+    if no_journal:
+        return out
+    if os.geteuid() == 0:
+        shell_log = run(['journalctl', '-b', '--no-pager', '_UID=1000',
+                         '-u', 'org.gnome.Shell@wayland.service'], timeout=12)
+        logind = run(['journalctl', '-b', '--no-pager', '-u', 'systemd-logind'], timeout=12)
+    else:
+        shell_log = run(['journalctl', '--user', '-b', '--no-pager',
+                         '-u', 'org.gnome.Shell@wayland.service'], timeout=12)
+        logind = {'rc': -1, 'out': 'needs root or journal access'}
+    if shell_log['rc'] == 0:
+        hits = [l for l in shell_log['out'].splitlines()
+                if re.search(r'erhai-torch|JS ERROR|Extension |kimpanel|charge-indicator', l)]
+        out['shell_journal_hits'] = hits[-60:]
+    else:
+        out['shell_journal_error'] = shell_log['out'].strip()[-1000:]
+    if logind['rc'] == 0:
+        hits = [l for l in logind['out'].splitlines()
+                if re.search(r'SetBrightness|leds|flash|denied|permission', l, re.I)]
+        out['logind_journal_hits'] = hits[-40:]
+    return out
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument('--user', default='erhai', help='desktop user for session D-Bus/gsettings (default: erhai)')
+    ap.add_argument('--leds-dir', default='/sys/class/leds')
+    ap.add_argument('--extension-dir', default='/usr/share/gnome-shell/extensions')
+    ap.add_argument('--no-session', action='store_true', help='skip gsettings/gnome-extensions/D-Bus')
+    ap.add_argument('--no-journal', action='store_true', help='skip journal/dmesg collection')
+    ap.add_argument('--sample-before', help='optional previous JSON snapshot: report brightness/state delta')
+    args = ap.parse_args()
+
+    prefix, env = session_prefix(args.user)
+    data = {
+        'collected_at': time.strftime('%Y-%m-%dT%H:%M:%S%z'),
+        'uid': os.geteuid(),
+        'gnome_shell': {
+            'binary_version': run(['gnome-shell', '--version'])['out'].strip(),
+            'package_version': run(['dpkg-query', '-W', '-f=${Version}', 'gnome-shell'])['out'].strip(),
+        },
+        'extension': collect_extension(Path(args.extension_dir), prefix, env,
+                                       args.no_session, args.no_journal),
+        'leds': collect_leds(Path(args.leds_dir)),
+        'logs': collect_logs(prefix, args.no_session, args.no_journal),
+        'expected_torch_model': EXPECTED,
+    }
+    if args.sample_before:
+        try:
+            prev = json.loads(Path(args.sample_before).read_text())
+            delta = {}
+            for name in set(prev.get('leds', {}).get('leds', {})) | set(data['leds']['leds']):
+                a = prev.get('leds', {}).get('leds', {}).get(name, {})
+                b = data['leds']['leds'].get(name, {})
+                delta[name] = {k: [a.get(k), b.get(k)] for k in LED_ATTRS
+                               if a.get(k) != b.get(k)}
+            data['delta_vs_sample_before'] = delta
+        except (OSError, json.JSONDecodeError) as e:
+            data['delta_error'] = str(e)
+    print(json.dumps(data, indent=2, ensure_ascii=False))
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

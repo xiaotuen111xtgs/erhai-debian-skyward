@@ -1,3 +1,5 @@
+> **Historical 1.0.0 engineering report (Debian 13 / trixie).** The active 1.1.x build is Debian forky; see [docs/BUILDING.md](docs/BUILDING.md), [release-notes/v1.1.0.md](release-notes/v1.1.0.md) and [OBSOLETE/README.md](OBSOLETE/README.md).
+
 # Build report: Debian 13 + Skyward dual boot for OnePlus Pad 2 Pro (`erhai`)
 
 This report records how the release was produced, what was changed, exactly

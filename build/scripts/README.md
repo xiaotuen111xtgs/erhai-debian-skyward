@@ -1,3 +1,5 @@
+> **1.1.x / Debian forky:** these scripts are version-agnostic; Debian 13 backports are in OBSOLETE/. 1.1.1 adds Skyward store auto-detection, camera/flashlight log receivers and media diagnostics.
+
 # Debian ↔ Android switching on erhai with Skyward
 
 Switch scripts for the OnePlus Pad 2 Pro (erhai, OPD2413) running a Skyward

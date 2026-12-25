@@ -1,0 +1,115 @@
+{
+  "checks": [
+    {
+      "name": "zip SHA-256 matches manifest",
+      "ok": true,
+      "detail": "c40f94b59a261c52e98397f2afcc7999a047e10cf207a51aefb9150665181401"
+    },
+    {
+      "name": "zip size matches manifest",
+      "ok": true,
+      "detail": "2388368599"
+    },
+    {
+      "name": "exactly the 5 expected entries",
+      "ok": true,
+      "detail": "['system.toml', 'boot.img', 'init_boot.img', 'vendor_boot.img', 'rootfs.img']"
+    },
+    {
+      "name": "entry boot.img size",
+      "ok": true,
+      "detail": "100663296"
+    },
+    {
+      "name": "entry init_boot.img size",
+      "ok": true,
+      "detail": "3674112"
+    },
+    {
+      "name": "entry rootfs.img size",
+      "ok": true,
+      "detail": "8000000000"
+    },
+    {
+      "name": "entry system.toml size",
+      "ok": true,
+      "detail": "507"
+    },
+    {
+      "name": "entry vendor_boot.img size",
+      "ok": true,
+      "detail": "100663296"
+    },
+    {
+      "name": "system.toml id=debian, ext4, /sbin/init, 8 GB minimum",
+      "ok": true,
+      "detail": "{'id': 'debian', 'name': 'Debian 14 (forky)', 'version': '14 (forky)', 'filesystem': 'ext4', 'init': '/sbin/init', 'minimum': 8000000000}"
+    },
+    {
+      "name": "system.toml name/version match manifest",
+      "ok": true,
+      "detail": "Debian 14 (forky) / 14 (forky)"
+    },
+    {
+      "name": "manifest carries codename and Debian label",
+      "ok": true,
+      "detail": "Debian 14 (forky) (forky)"
+    },
+    {
+      "name": "system.toml label is not Debian 13/trixie",
+      "ok": true,
+      "detail": "14 (forky)"
+    },
+    {
+      "name": "entry boot.img SHA-256 matches manifest",
+      "ok": true,
+      "detail": "784d6456c7d743b0524d9c8cf346132e319220d439bbf6dee9b48ba1c21771b1"
+    },
+    {
+      "name": "entry init_boot.img SHA-256 matches manifest",
+      "ok": true,
+      "detail": "729a266e919721e55ffdf3f26ab7b76b93800528df5194f2874e19a2e65b33b3"
+    },
+    {
+      "name": "entry vendor_boot.img SHA-256 matches manifest",
+      "ok": true,
+      "detail": "76898966f15294106a01eb00aaa3ad4aafef2a5910fac6a42b6fc27a2e836931"
+    },
+    {
+      "name": "entry rootfs.img SHA-256 matches manifest",
+      "ok": true,
+      "detail": "d1575cc2105d5ec2eab9c2520300b4662ba64a37644b0b1a0f41e0a88e15725e"
+    },
+    {
+      "name": "rootfs entry matches image file",
+      "ok": true,
+      "detail": "d1575cc2105d5ec2eab9c2520300b4662ba64a37644b0b1a0f41e0a88e15725e"
+    },
+    {
+      "name": "boot.img unchanged Ubuntu boot",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "vendor_boot.img unchanged Ubuntu vendor_boot",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "init_boot.img matches our init_boot template",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "manifest rootfs minimum 8 GB",
+      "ok": true,
+      "detail": "{'filesystem': 'ext4', 'minimum': 8000000000}"
+    }
+  ],
+  "passed": 21,
+  "failed": 0,
+  "zip_sha256": "c40f94b59a261c52e98397f2afcc7999a047e10cf207a51aefb9150665181401",
+  "name": "Debian 14 (forky)",
+  "version": "14 (forky)",
+  "codename": "forky"
+}

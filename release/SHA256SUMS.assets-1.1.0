@@ -1,0 +1,10 @@
+e83bd53122c580039abffc81748a94e46815c72c5bdc420f06e47a351282bb39  android-backup.tar.zst
+f654b87b87df26fd918ad052441d82bf7d81440f9c8c8ed1ff8e5e030c81ab5b  debian14-forky-skyward-erhai-1.1.0.manifest.json
+8177b977645ef3c652303c59ec38d79e4a6c51b8473fdb5917105803cbbbf927  debian14-forky-skyward-erhai-1.1.0.zip.part-00
+c098dbcc83e7bd1d1275615f370071c10d70ca60c82c0376af219a52d66fee4a  debian14-forky-skyward-erhai-1.1.0.zip.part-01
+4c950efdd81d0edbe2fbd6faa44437ff5c2aecf2946fd91bc5694a60b3e024b5  erhai-dualboot-scripts-1.1.0.tar.gz
+4b2560eeec857194f922c3c10883a5d8d39d94afe3fc568de086868eb4242f62  erhai-tools.tar.gz
+a73ab397d8017af56f7ca5dfa3ab3b417280586361249ae30af3e5f00a137b44  erhai-update-pack-1.0.0-to-1.1.0.tar.gz
+729a266e919721e55ffdf3f26ab7b76b93800528df5194f2874e19a2e65b33b3  init_boot.img
+b38521b1039e702a26e0135f7956d69b88b64ea8dd61f8e4d4701002578b52c3  skyward-vendor-boot.patch
+f9358523f797c1bfd7257a8f85cd3f079eb8fd3827956968e8006a6546bfd6a4  skyward_erhai_los24_vendor.img

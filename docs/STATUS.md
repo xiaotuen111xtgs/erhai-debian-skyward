@@ -1,97 +1,65 @@
-# Hardware / software status (2026-12-24, v1.0.0)
+# Status — Debian forky (1.1.x)
 
-> v1.0.0 is published at
-> <https://github.com/xiaotuen111xtgs/erhai-debian-skyward/releases/tag/v1.0.0>.
-> Keyboard/touch pen remain unknown; sensors pending confirmation.
+Updated 2026-12-25 for **1.1.0/1.1.1 (Debian forky / GNOME 51)**. The 1.0.0
+(Debian 13) table is preserved in [DETAILED-GUIDE.md](DETAILED-GUIDE.md) and
+`release/evidence/FIRST-RUN-ANALYSIS.md`.
 
-This page is the source of truth for what is known to work. It separates
-**tester-confirmed** results, **automated evidence**, and **unverified/manual**
-items. `OK` from `erhai-hw-diag` means the kernel/firmware/user-space components
-were found; it is not a physical test pass.
-
-> **Tester report (2026-12-24):** *the keyboard and the touch pen are unknown in
+> **Tester report:** *the keyboard (Pogo) and the touch pen are unknown in
 > functionality; the other hardware patched in this build works.*
->
-> Therefore: **Pogo keyboard/touchpad = unknown**, **touch pen/stylus = unknown**.
-> GPU, Bluetooth and the other patched hardware (including the sensor import path)
-> are reported working; remaining table entries are auto-evidence or manual tests
-> unless stated below.
+> Therefore **Pogo keyboard/touchpad = unknown**, **touch pen/stylus = unknown**.
+> Forky hardware re-verification (one `erhai-hw-diag` run) is still needed.
 
 ## Summary
 
 | Area | State | Evidence / notes |
 |---|---|---|
-| Boot / Skyward dual boot | ✅ Working | Multiple Debian↔Android round trips; slot detection handles the active slot (`_a`/`_b`); custom 64 MiB `boot.img` works with the default zero-padding |
-| Internal display / backlight | ✅ Working | DSI `card0-DSI-1` connected, 3392×2400, 120 Hz, backlight node; GNOME shell |
-| Touch | ✅ Working | `NVTCapacitiveTouchScreen` input device; gestures not separately automated |
-| GPU (Adreno 830 / Freedreno / Turnip) | ✅ Working | Tester-confirmed after `0xffff44050001` Mesa A830 fix; `glxinfo -B`: Adreno (TM) 830, `Accelerated: yes`; Vulkan GPU0 Adreno/Turnip. New rootfs pre-applies the patch |
-| Wi-Fi (WCN7860 / ath12k) | ✅ Working | `wlp1s0` connected; 5 GHz passive-scan / no 5 GHz AP / regulator-change caveats remain (same as Ubuntu) |
-| Bluetooth (WCN7860 / BlueZ 5.82) | ✅ Working | Tester-confirmed; controller address derived from UFS serial (redacted here), BT mouse connected; Python 3.13 bind fix |
-| Battery / power supply info | ✅ Working | `qcom-battmgr-bat` 59%, UPower battery device; charging protocols need manual checks |
-| Video hardware decode/encode | ✅ Auto-evidence + manual playback | `vainfo` H.264/HEVC/VP9 VLD + H.264/HEVC encode; `vah264dec`/`vah265dec`/`vavp9dec` register after the Mesa fix; Totem installed |
-| Camera | 🟡 Partial / unverified preview | 22 `/dev/video*`, `/dev/media*`, `gnome-snapshot`, libcamera 0.7/0.8 and `libcamerasrc` present; dmesg has `csiphy 4 init fail`; preview/photo not confirmed |
-| Audio (mic / speakers) | 🟡 Auto-evidence + manual | ALSA capture/playback devices present, AW88261 loaded, WCD9390 present; `pactl` absent (use `wpctl`/`arecord`/`aplay`); speaker DSP protection is missing on Ubuntu too |
-| **Pogo keyboard / touchpad** | ❓ **Unknown** | Tester has not verified; first report had only a USB keyboard attached. Attach the cover, rerun `erhai-hw-diag`; keys/F1–F12/Esc/touchpad need manual tests |
-| **Touch pen / stylus** | ❓ **Unknown** | `NVTCapacitivePen` input device exists; pressure/hover/pen scanning need manual tests |
-| Pen wireless charge (CPS8601) | ❓ **Unknown** | Needs pen attached; manual review of charge/Bluetooth battery |
-| SSC accelerometer / ALS / compass / gyro | ✅ Tester reports working | First report had `erhai-sensors-import-persist`/`erhai-sensors-gate` failing; the import path was hardened and the tester reports the patched hardware works. A final `monitor-sensor`/`erhai-hw-diag` record is still useful |
-| Auto-rotate / auto-brightness / compass | ✅ Tester reports working; manual checks pending | Depends on the sensor row; Debian auto-brightness uses stock GNOME 48 relative algorithm; Ubuntu's ColorOS curve and brightness persistence are GNOME 50 patches |
-| Cover/hall, power key, volume keys | 🟡 Manual | Input devices present; suspend-on-cover, wake, lock action and key mapping need physical checks. Ubuntu's power-key=lock behaviour is a GNOME 50 patch; Debian uses logind/GSettings defaults |
-| Charging (SUPERVOOC/PPS/PD/QC) | 🟡 Manual | `qcom_battmgr`, `ucsi`, SC8547A stack present; protocol/power/charge-limit tests need hardware |
-| Suspend/resume | 🟡 Manual | s2idle configured; RTC/cover/power wake tests are manual and are not run by the collector |
-| RTC / time sync | ✅ Working | `rtc0`, chrony active, RTC time read; `hwclock` utility is optional |
-| USB host / storage | ✅ Auto-evidence + manual | xHCI root hubs, exFAT/NTFS tooling and udisks2 present; UAS/exFAT/NTFS/optical tests need devices |
-| USB device mode (NCM) | 🟡 Manual | UDC/gadget can be exercised with a USB-C host; Ubuntu is also partial (some replug cases need a reboot) |
-| External DP + DP audio | 🟡 Manual | DP connector and PipeWire present; needs a DP monitor |
-| Flashlight | ❓ Manual | LEDs present; quick-settings switch/dimming need a physical check |
-| `erhai-physical-platform.service` | ❌ Known failing | Ubuntu's early-initramfs VM-identity correction is not in the Debian initramfs; systemd still sees a VM. Outside the 40-row support table; follow-up |
-| Waydroid | ⚪ Optional | Not preinstalled on either distro; kernel Binder present; installation is optional |
-| snapd / Snap apps / GunyahVM / qcom NPU / Resources / erhai APT | 🚫 Ubuntu-only | Deliberately not ported. Debian uses `gnome-system-monitor` etc. as equivalents |
+| Boot / Skyward dual boot | ✅ Working (1.0.0; forky re-test pending) | unchanged Ubuntu kernel/boot/vendor_boot + custom init_boot; same recovery |
+| Display / backlight / touch | ✅ Working (1.0.0; forky re-test pending) | DSI 3392×2400 120 Hz; GNOME 51 on Wayland |
+| GPU (Adreno 830 / Mesa 26.3.2 / Turnip) | ✅ Tester-confirmed on 1.0.0; forky native | Mesa 26.3.2 knows A830 natively; **no binary patch** (`erhai-mesa-a830-fix` is OBSOLETE); Turnip has no Vulkan Video |
+| Wi-Fi (ath12k) | ✅ Working (1.0.0) | wlp1s0; same kernel/firmware; 5 GHz caveats remain |
+| Bluetooth (WCN7860 / BlueZ 5.82) | ✅ Tester-confirmed; Python 3.14 forky | `erhai-bt-address` fallback works on 3.13/3.14; address derived from UFS serial |
+| Battery / UPower | ✅ Auto-evidence (1.0.0) | qcom-battmgr-bat; charge protocols manual |
+| Video decode/encode | 🟡 see MEDIA.md | forky qcom-va-driver 1.1.0 + FFmpeg 9.1 + GStreamer 1.28; 1.1.1 adds matrix/AV1 module/software fallbacks |
+| Camera (rear/front) | 🟡 forky likely fixes Snapshot | Debian 13 issue: PipeWire libcamera 0.7 vs IPA 0.8; forky has libcamera 0.8 only. A XDP/WirePlumber ordering bug can still hide cameras. Use `sudo erhai-camera-diag --target all --launch snapshot`; front unverified |
+| Flashlight | 🟡 Manual; logs in 1.1.1 | `erhai-torch` extension drives white:flash-0/1 via logind; metadata 48–52, GNOME 51 API audit passed; `erhai-camera-diag --target flashlight` |
+| **Pogo keyboard / touchpad** | ❓ **Unknown** | attach cover, rerun `erhai-hw-diag`, test keys/F1–F12/Esc/touchpad |
+| **Touch pen / stylus** | ❓ **Unknown** | NVTCapacitivePen input present; pressure/hover/charge untested |
+| SSC accelerometer / ALS / compass / gyro | 🟡 Tester-reported on 1.0.0; forky pending | forky uses distro `iio-sensor-proxy` 3.9 + `libssc2` (private Debian-13 backport is OBSOLETE); stock libssc2 lacks the SSC suspend/batch env tuning, so accelerometer uses wake-up delivery; `erhai-sensors-ssc-delivery` is a no-op. Verify `ssccli`/`monitor-sensor` |
+| Camera GNOME Snapshot | 🟡 likely fixed by forky; log receiver | see CAMERA.md |
+| Auto-rotate/auto-brightness/compass | 🟡 depends on sensors | Debian GNOME 51 auto-brightness relative algorithm; Ubuntu ColorOS curve/persistence absent |
+| `erhai-physical-platform.service` | ❌ Known failing | Ubuntu early-initramfs VM-identity correction not ported; outside the 40-row table |
+| USB/DP/charging/suspend/RTC | 🟡 manual | same hardware stack; test |
+| Ubuntu-only | 🚫 not ported | snapd/Snap, GunyahVM, qcom NPU, Resources, erhai APT/apps/kernel/firefox |
 
-## First-run automated report (`erhjaidiag_1`, corrected)
+## Forky changes vs 1.0.0
 
-After fixing the collector bugs (GPU1 llvmpipe fallback, sysfs newline,
-`bluetoothctl` address, `Battery\n`, by-name, USB-vs-pogo keyboard):
+- GNOME **51** (1.0.0: 48), Mesa **26.3.2** (native A830; 1.0.0: 26.1.6 + binary patch),
+  libcamera **0.8 only** (1.0.0: 0.7 + 0.8), PipeWire 1.6.12, WirePlumber 0.5.21,
+  iio-sensor-proxy 3.9 + libssc2, qcom-va-driver 1.1.0, FFmpeg 9.1, GStreamer 1.28,
+  Python 3.14, GNOME 51 apps (Snapshot, Showtime, Ptyxis; Totem kept).
+- No backports, no pins, no `APT::Default-Release`; `SUITE=stable` is the future
+  Debian 14 stable switch.
+- GNOME extensions: metadata 48–52; `kimpanel` patched for GNOME 51; `erhai-torch`
+  and `charge-indicator` verified against 51 APIs.
+- Debian 13 workarounds moved to `OBSOLETE/`: trixie builder/pins, Mesa 26.1.6
+  patch, private iio-sensor-proxy backport, custom erhai-iris-vaapi driver, old
+  verifiers.
 
-- **FAIL 3**: auto-rotate, auto-brightness, compass-gyro — all the same SSC sensor
-  import gap.
-- **OK 22**: GPU, display, touch, brightness, input method, stylus input device,
-  Wi-Fi, Bluetooth, battery, video codec/playback, camera nodes, mic, cover/power/
-  volume input, thermal, RTC, hardware monitor.
-- **MANUAL 7**: pen charge, pogo keyboard, external display, DP audio, charging,
-  suspend/resume, USB gadget.
-- **EXPECTED-PARTIAL 1**: speaker (Ubuntu also lacks DSP speaker protection).
-- **UBUNTU-ONLY 4**: system update, snap apps, GunyahVM, Resources.
-- **EXPECTED-LIMIT 2**: USB-C analog audio, proximity.
-- **OPTIONAL 1**: Waydroid.
+## First-run 1.0.0 report (historical)
 
-Corrected analysis: `release/evidence/FIRST-RUN-ANALYSIS.md` and
-`first-run-report.md`. The authoritative report is the next `erhai-hw-diag` run
-with the fixed collector + matrix.
+Corrected 1.0.0 verdicts: FAIL 3 (SSC sensors), OK 22, MANUAL 7,
+EXPECTED-PARTIAL 1 (speaker), UBUNTU-ONLY 4, EXPECTED-LIMIT 2, OPTIONAL 1.
+GPU/display/BT/battery/boot were collector false positives; details in
+`release/evidence/FIRST-RUN-ANALYSIS.md`.
 
-## Manual checklist (do these on the tablet)
+## Manual checklist
 
-- [ ] Pogo cover: attach, verify keyboard, touchpad, Esc, F1–F12, press-and-drag;
-      detach → on-screen keyboard appears; reattach → hides.
-- [ ] Stylus: movement, pressure, hover/eraser; pen charge + Bluetooth battery.
-- [ ] Camera: front/back preview, photo, focus, repeated open.
-- [ ] Video: play H.264/H.265/VP9, seek, hardware decode.
-- [ ] Audio: mic recording (before/after suspend), speakers/L/R rotation.
-- [ ] Sensors: import + reboot, then `ssccli --sensor=accelerometer --timeout=5`
-      and `monitor-sensor`; rotate four orientations; auto-brightness.
-- [ ] Power: cover suspend/wake, power-key lock, volume keys, charging protocols,
-      paused charging, suspend/resume, RTC after reset.
-- [ ] USB: U-disk exFAT/NTFS, optical ISO, USB-C DP + audio, dock after suspend,
-      NCM gadget.
-- [ ] Flashlight, auto-rotate orientation vs touch, external touch mapping.
-
-## Known limitations / hypotheses
-
-- Pogo keyboard and touch pen are unknown because they have not been tested; no
-  driver/firmware gap has been proven. If the cover is not detected, include
-  `/proc/bus/input/devices` and `libinput list-devices` in the next report.
-- `erhai-physical-platform` failure is a known, separate early-initramfs issue.
-- GNOME 48 cannot take GNOME 50 patches wholesale; some behaviours (auto-brightness
-  curve, brightness persistence, power-key lock, external touch mapping, tablet OSK)
-  are approximations or remain Ubuntu-only.
-- Camera `csiphy 4 init fail` may or may not affect preview; the manual test decides.
+- [ ] Pogo cover: keyboard, touchpad, Esc, F1–F12, drag; detach/attach OSK.
+- [ ] Stylus: move, pressure, hover/eraser, pen charge/Bluetooth.
+- [ ] Cameras: GNOME Snapshot rear+front, FocusCamera rear, `erhai-camera-diag --target all`.
+- [ ] Flashlight: QS torch on/off/brightness; `erhai-camera-diag --target flashlight`.
+- [ ] Sensors: `ssccli`, `monitor-sensor`, rotation, auto-brightness.
+- [ ] Media: `erhai-media-diag`; AV1/HEVC/H264/VP9/VP8 decode; H264/HEVC encode; software fallbacks.
+- [ ] Charging protocols, suspend/resume, cover wake, power key, volume keys.
+- [ ] USB U-disk/NTFS/exFAT, DP+audio, USB-C NCM gadget, flashlight, RTC.
+- [ ] `sudo erhai-hw-diag` and send `erhai-hw-diag.tar.gz` (sanitize serial).

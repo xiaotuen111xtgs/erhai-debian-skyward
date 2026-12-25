@@ -1,3 +1,5 @@
+> **Historical 1.0.0 release guide (Debian 13).** See [../release-notes/v1.1.0.md](../release-notes/v1.1.0.md) and [../docs/](../docs/) for 1.1.x.
+
 # Debian 13 + Skyward dual boot for OnePlus Pad 2 Pro (`erhai`)
 
 This project builds a **Debian 13 (trixie) arm64 rootfs** for the OnePlus Pad 2

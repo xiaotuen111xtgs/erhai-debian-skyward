@@ -1,3 +1,5 @@
+> **1.1.1:** the auto-detect path resolves the Skyward store from raw userdata instead of the hard-coded `/dev/block/by-name/userdata` (Debian has no by-name links). If Skyward advertises a saved Android set and it cannot be read/verified, `skyward-to-android` refuses instead of overwriting it with stock images; use `--allow-bundled` or `--no-store` deliberately. See [SKYWARD-IMAGES.md](SKYWARD-IMAGES.md).
+
 # Recovery
 
 ## A. `/skyward/map is missing; cannot map the Debian root`

@@ -1,8 +1,7 @@
-# Debian 13 arm64 erhai rootfs package list (installed with --no-install-recommends).
-# `pkg/trixie-backports` entries select the backports version explicitly; the
-# same set is pinned in apt-preferences.
+# Debian forky (testing) arm64 erhai rootfs package list (--no-install-recommends).
+# No backports and no package-version pins: this must dist-upgrade cleanly to
+# Debian 14 stable / sid / later releases.
 
-# --- base system & utilities ---
 systemd
 systemd-sysv
 systemd-resolved
@@ -43,9 +42,8 @@ rsync
 zip
 unzip
 xz-utils
+lz4
 bzip2
-
-# --- filesystems / storage tools ---
 e2fsprogs
 f2fs-tools
 exfatprogs
@@ -56,8 +54,6 @@ openssl
 htop
 strace
 v4l-utils
-
-# --- networking ---
 wireless-regdb
 iw
 rfkill
@@ -69,12 +65,8 @@ mobile-broadband-provider-info
 network-manager-l10n
 dnsmasq-base
 ppp
-
-# --- bluetooth ---
 bluez
 bluez-obexd
-
-# --- erhai device stack deps (sensors/audio/settings/support packages) ---
 python3
 python3-gi
 python3-dbus
@@ -106,30 +98,26 @@ libinput10
 libinput-bin
 libinput-tools
 evtest
-
-# --- audio: PipeWire 1.6 / WirePlumber 0.5.12 from trixie-backports ---
-pipewire/trixie-backports
-pipewire-bin/trixie-backports
-pipewire-audio/trixie-backports
-pipewire-pulse/trixie-backports
-pipewire-alsa/trixie-backports
-wireplumber/trixie-backports
-libspa-0.2-bluetooth/trixie-backports
-libspa-0.2-libcamera/trixie-backports
-pipewire-libcamera/trixie-backports
-gstreamer1.0-pipewire/trixie-backports
+pipewire
+pipewire-bin
+pipewire-audio
+pipewire-pulse
+pipewire-alsa
+wireplumber
+libspa-0.2-bluetooth
+libspa-0.2-libcamera
+pipewire-libcamera
+gstreamer1.0-pipewire
 alsa-ucm-conf
 alsa-utils
 pavucontrol
-
-# --- graphics / video: Mesa 26.1.6 from trixie-backports ---
-mesa-libgallium/trixie-backports
-libgl1-mesa-dri/trixie-backports
-libegl-mesa0/trixie-backports
-libgbm1/trixie-backports
-libglx-mesa0/trixie-backports
-mesa-vulkan-drivers/trixie-backports
-mesa-va-drivers/trixie-backports
+mesa-libgallium
+libgl1-mesa-dri
+libegl-mesa0
+libgbm1
+libglx-mesa0
+mesa-vulkan-drivers
+mesa-va-drivers
 libdrm2
 libdrm-amdgpu1
 libdrm-common
@@ -143,7 +131,6 @@ libva-x11-2
 vainfo
 vulkan-tools
 mesa-utils
-gstreamer1.0-vaapi
 gstreamer1.0-plugins-bad
 gstreamer1.0-plugins-good
 gstreamer1.0-plugins-base
@@ -152,16 +139,14 @@ gstreamer1.0-gl
 gstreamer1.0-alsa
 gstreamer1.0-tools
 gstreamer1.0-gtk4
-gstreamer1.0-libcamera/trixie-backports
-libcamera0.7/trixie-backports
-libcamera0.8/trixie-backports
-libcamera-ipa/trixie-backports
-libcamera-tools/trixie-backports
-
-# --- GNOME desktop ---
+gstreamer1.0-libcamera
+libcamera0.8
+libcamera-ipa
+libcamera-tools
 gnome-core
 upower
 gnome-tweaks
+gnome-terminal
 gnome-remote-desktop
 yelp
 cracklib-runtime
@@ -171,7 +156,6 @@ at-spi2-core
 xserver-xorg
 xserver-xorg-input-libinput
 xserver-xorg-video-fbdev
-gnome-session-xsession
 x11-xkb-utils
 x11-xserver-utils
 switcheroo-control
@@ -185,7 +169,16 @@ fonts-noto-cjk
 fonts-dejavu-core
 fonts-liberation
 firefox-esr
-# explicit parity entries (already pulled by gnome-core, listed for clarity)
 gnome-software
 gnome-disk-utility
 gnome-calculator
+gnome-snapshot
+showtime
+totem
+libssc2
+qcom-va-driver
+qcom-va-driver-tests
+ffmpeg
+gstreamer1.0-dav1d
+gnome-shell
+ptyxis

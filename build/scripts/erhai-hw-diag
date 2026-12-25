@@ -424,7 +424,7 @@ class Ctx:
                 status = 'ok'
             elif sw:
                 status = 'fail'
-                missing.append('hardware GL renderer (llvmpipe in use; run erhai-mesa-a830-fix or Mesa 26.3)')
+                missing.append('hardware GL renderer (llvmpipe in use; forky Mesa 26.3+ supports Adreno 830 natively; run erhai-gpu-diag)')
             elif accel:
                 status = 'ok'
         elif dri and driver == 'adreno':

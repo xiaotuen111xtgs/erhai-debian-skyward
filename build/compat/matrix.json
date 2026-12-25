@@ -55,8 +55,8 @@
       "expected": "ok",
       "portability": "generic",
       "manual": false,
-      "suggest": "查 /dev/dri、glxinfo -B、vulkaninfo；llvmpipe 时用 erhai-mesa-a830-fix 或 Mesa 26.3。详见 GPU-ANALYSIS-A830.md。",
-      "ubuntu": "erhai-mesa 26.2.6 + Freedreno/Turnip；Debian 26.1.6 需 A830 patch"
+      "suggest": "查 /dev/dri、glxinfo -B、vulkaninfo；llvmpipe 时确认 Mesa ≥ 26.3（forky 原生支持 Adreno 830；无二进制补丁）。详见 GPU-ANALYSIS-A830.md。",
+      "ubuntu": "erhai-mesa 26.2.6 + Freedreno/Turnip；Debian forky 26.3+ 原生支持 A830（旧 26.1.6 补丁已移入 OBSOLETE）"
     },
     {
       "id": "brightness",
@@ -253,7 +253,7 @@
       "expected": "partial",
       "portability": "generic",
       "manual": true,
-      "suggest": "查 /dev/video*、media 设备、libcamera/IPA、PipeWire camera、gnome-snapshot/cheese；Ubuntu 也 partial（AWB/暗角）；需预览/拍照确认。",
+      "suggest": "查 /dev/video*、media 设备、libcamera/IPA、PipeWire camera、gnome-snapshot/erhai-focus-camera；GNOME 相机不识别时跑 sudo erhai-camera-diag --target all 收集日志；Ubuntu 也 partial（AWB/暗角）；需预览/拍照确认。",
       "ubuntu": "libcamera + IPA + pipewire + 相机应用"
     },
     {
@@ -264,7 +264,7 @@
       "expected": "ok",
       "portability": "generic",
       "manual": true,
-      "suggest": "查 /sys/class/leds/*torch*/*flash* 与 led 驱动；需开关/调光确认。",
+      "suggest": "查 /sys/class/leds/*torch*/*flash* 与 led 驱动；跑 sudo erhai-camera-diag --target flashlight 采集日志；需开关/调光确认。",
       "ubuntu": "LED flash 驱动 + GNOME 快捷设置"
     },
     {
@@ -275,8 +275,8 @@
       "expected": "ok",
       "portability": "generic",
       "manual": true,
-      "suggest": "查 iio-sensor-proxy、libssc、/sys/bus/iio 与 SSC registry；erhai-sensors-import-persist 失败时需从 Android persist 导入；需旋转确认。",
-      "ubuntu": "erhai-sensors + libssc + iio-sensor-proxy"
+      "suggest": "查发行版 iio-sensor-proxy 3.9（内置 libssc）、/sys/bus/iio 与 SSC registry；erhai-sensors-import-persist 失败时需从 Android persist 导入；需旋转确认。",
+      "ubuntu": "erhai-sensors + libssc + iio-sensor-proxy（Debian forky 使用发行版 3.9 + libssc2，不用私有 backport）"
     },
     {
       "id": "auto-brightness",

@@ -146,7 +146,7 @@ check "analyzer accepts quick facts" "$RC" "0"
 # 7. Static source checks.
 grep -q 'struct sockaddr_hci' "$scripts/../overlay/usr/sbin/erhai-bt-address" 2>/dev/null && ok "bt-address fallback present" || no "bt-address fallback missing"
 grep -q 'erhai-compat-report' "$scripts/erhai-hw-diag" && ok "collector invokes analyzer" || no "collector analyzer reference"
-grep -q '0xffff44050001' "$scripts/erhai-mesa-a830-fix" && ok "gpu fix script present" || no "gpu fix script missing"
+grep -q 'Mesa ≥ 26.3' "$matrix" && ok "gpu matrix documents forky Mesa 26.3+ (no binary patch)" || no "gpu matrix update missing"
 
 printf 'test-erhai-compat: %d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" = 0 ]

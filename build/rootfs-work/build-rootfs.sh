@@ -1,16 +1,18 @@
 #!/bin/bash
-# Reproducible Debian 13 (trixie) arm64 rootfs builder for the OnePlus Pad 2
+# Reproducible Debian forky (testing, Debian 14) arm64 rootfs builder for the OnePlus Pad 2
 # Pro ("erhai") Debian + Skyward dual-boot project.
 #
 # What it builds
-#   A Debian 13 arm64 rootfs directory at build/debian-rootfs:
-#   GNOME desktop + GDM + Firefox ESR, NetworkManager, BlueZ, PipeWire 1.6 /
-#   WirePlumber 0.5.12 / libcamera 0.7+0.8 and Mesa 26.1.6 from
-#   trixie-backports, plus the erhai userspace dependencies (tuned/tuned-ppd,
-#   systemd-zram-generator, iio-sensor-proxy, libqmi/libqrtr/libprotobuf-c,
-#   python3-pyudev/numpy/gst, ...). No Debian kernel, no firmware packages:
-#   /usr/lib/modules, /usr/lib/firmware and the erhai-specific /usr/share and
-#   /usr/libexec payload come from build/overlay (applied separately).
+#   A Debian forky (testing) arm64 rootfs directory (build/forky-build/forky-rootfs):
+#   GNOME 51 + GDM + Firefox ESR, NetworkManager, BlueZ, PipeWire 1.6 /
+#   WirePlumber 0.5 / libcamera 0.8 / Mesa 26.3.x and the erhai userspace
+#   dependencies (tuned/tuned-ppd, systemd-zram-generator, iio-sensor-proxy 3.9
+#   with libssc, libqmi/libqrtr/libprotobuf-c, python3-pyudev/numpy/gst, ...).
+#   Standard forky suites only: NO backports and NO version pins, so the
+#   installed system keeps working across Debian 14 stable, sid and later
+#   releases. No Debian kernel, no firmware packages: /usr/lib/modules,
+#   /usr/lib/firmware and the erhai-specific /usr/share and /usr/libexec payload
+#   come from build/overlay (applied separately).
 #
 # Usage (from anywhere, as root):
 #   echo dsh | sudo -S ./build-rootfs.sh
@@ -31,7 +33,7 @@ set -euo pipefail
 
 WORKDIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 BUILD_DIR=$(cd "$WORKDIR/.." && pwd)
-ROOTFS=${ROOTFS:-$BUILD_DIR/debian-rootfs}
+ROOTFS=${ROOTFS:-$BUILD_DIR/forky-rootfs}
 LOG_DIR=${LOG_DIR:-$WORKDIR/logs}
 MMDEBSTRAP_LOG=${MMDEBSTRAP_LOG:-$LOG_DIR/mmdebstrap.log}
 BUILD_LOG=${BUILD_LOG:-$LOG_DIR/build-$(date +%Y%m%d-%H%M%S).log}
@@ -85,7 +87,7 @@ log "package list: ${#PKGS[@]} explicit entries from packages.list"
 
 # --- build -----------------------------------------------------------------
 log "starting mmdebstrap $(mmdebstrap --version) at $(date -Is)"
-log "command: mmdebstrap --mode=root --arch=arm64 --variant=apt --components=main,contrib,non-free-firmware --include=<${#PKGS[@]} pkgs> trixie $ROOTFS http://deb.debian.org/debian"
+log "command: mmdebstrap --mode=root --arch=arm64 --variant=apt --components=main,contrib,non-free-firmware --include=<${#PKGS[@]} pkgs> forky $ROOTFS http://deb.debian.org/debian"
 
 set +e
 mmdebstrap \
@@ -96,7 +98,7 @@ mmdebstrap \
   --include="${PKGS[*]}" \
   --setup-hook="$WORKDIR/hooks/setup.sh" \
   --customize-hook="$WORKDIR/hooks/customize.sh" \
-  trixie "$ROOTFS" http://deb.debian.org/debian 2>&1 | tee -a "$MMDEBSTRAP_LOG"
+  forky "$ROOTFS" http://deb.debian.org/debian 2>&1 | tee -a "$MMDEBSTRAP_LOG"
 rc=${PIPESTATUS[0]}
 set -e
 log "mmdebstrap finished with rc=$rc at $(date -Is)"
@@ -169,4 +171,4 @@ else
 fi
 
 log "done at $(date -Is); rootfs=$ROOTFS ($size_human)"
-log "next: build/debian-rootfs is the bare Debian base; apply build/overlay per build/rootfs-report.md"
+log "next: apply build/overlay and build/verify/verify_rootfs.py; see docs/BUILDING.md"
