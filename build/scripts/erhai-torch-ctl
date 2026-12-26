@@ -1,0 +1,104 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Headless torch control for the erhai rear flash (white:flash-0/1).
+# Works without GNOME (e.g. KDE Plasma, Hyprland, console, SSH) so the
+# flashlight can be tested even when the GNOME torch extension is unavailable.
+#
+#   sudo erhai-torch-ctl on [LEVEL] [--seconds N]   # LEVEL 1..255 (default 200)
+#   sudo erhai-torch-ctl off
+#   erhai-torch-ctl status
+#
+# Writes go to /sys/class/leds/... as root, or through logind SetBrightness
+# (the same call as the GNOME extension) for the active desktop session.
+set -u
+PROG=erhai-torch-ctl
+LEDS="white:flash-0 white:flash-1"
+DEFAULT_LEVEL=200
+usage() {
+	cat <<'EOF'
+Usage: sudo erhai-torch-ctl on [LEVEL] [--seconds N]
+       sudo erhai-torch-ctl off
+       erhai-torch-ctl status
+LEVEL is 1..255 (default 200, the same range the GNOME erhai-torch slider uses;
+200/255 is about 80%). Both white:flash-0 and white:flash-1 are driven together.
+This is a headless test tool; it leaves the torch on until "off" unless
+--seconds N is given.
+EOF
+}
+[ $# -ge 1 ] || { usage; exit 2; }
+case "$1" in
+	-h|--help) usage; exit 0 ;;
+	on|off|status) cmd=$1; shift ;;
+	*) usage; exit 2 ;;
+esac
+level=$DEFAULT_LEVEL; seconds=0
+while [ $# -gt 0 ]; do
+	case "$1" in
+		--seconds) [ $# -ge 2 ] || { usage; exit 2; }; seconds=$2; shift 2 ;;
+		--seconds=*) seconds=${1#*=}; shift ;;
+		*[!0-9]*) echo "$PROG: invalid level '$1'" >&2; exit 2 ;;
+		*) [ "$cmd" = on ] || { echo "$PROG: unexpected argument '$1'" >&2; exit 2; }; level=$1; shift ;;
+	esac
+done
+case "$seconds" in ''|*[!0-9]*) echo "$PROG: --seconds needs an integer" >&2; exit 2 ;; esac
+case "$level" in ''|*[!0-9]*) echo "$PROG: invalid level '$level'" >&2; exit 2 ;; esac
+[ "$level" -ge 1 ] && [ "$level" -le 255 ] || { echo "$PROG: level must be 1..255" >&2; exit 2; }
+[ -e /sys/class/leds/white:flash-0 ] || { echo "$PROG: white:flash-0 not found (leds-qcom-flash not loaded?)" >&2; exit 1; }
+
+root=0; [ "$(id -u)" = 0 ] && root=1
+user_session() {
+	# Active seat0 session for the invoking/AFK user; logind SetBrightness needs it.
+	for sid in $(loginctl list-sessions --no-legend 2>/dev/null | awk '{print $1}'); do
+		act=$(loginctl show-session "$sid" -p Active --value 2>/dev/null || true)
+		seat=$(loginctl show-session "$sid" -p Seat --value 2>/dev/null || true)
+		if [ "$act" = yes ] && [ "$seat" = seat0 ]; then echo "$sid"; return 0; fi
+	done
+	return 1
+}
+set_led() {
+	led=$1 val=$2
+	if [ "$root" = 1 ]; then
+		# The kernel driver exposes only the standard brightness attribute for
+		# torch mode; flash_strobe stays 0 and flash_timeout is left alone.
+		printf '%s\n' "$val" > "/sys/class/leds/$led/brightness" || return 1
+	else
+		command -v busctl >/dev/null 2>&1 || return 1
+		busctl --system call org.freedesktop.login1 /org/freedesktop/login1/session/auto \
+			org.freedesktop.login1.Session SetBrightness ssu leds "$led" "$val" >/dev/null 2>&1 || return 1
+	fi
+}
+read_state() {
+	for led in $LEDS; do
+		b=$(cat "/sys/class/leds/$led/brightness" 2>/dev/null || echo '?')
+		printf '%s=%s ' "$led" "$b"
+	done
+	echo
+}
+case "$cmd" in
+	status)
+		echo "torch LEDs: $(read_state)"
+		if [ "$root" = 0 ]; then
+			sid=$(user_session 2>/dev/null || true)
+			echo "active seat session: ${sid:-none}; logind SetBrightness needs an active unlocked session"
+		fi
+		;;
+	on)
+		if [ "$root" = 0 ] && ! user_session >/dev/null; then
+			echo "$PROG: no active seat0 session; run with sudo for direct sysfs control" >&2
+			exit 1
+		fi
+		for led in $LEDS; do set_led "$led" "$level" || { echo "$PROG: failed to set $led" >&2; exit 1; }; done
+		echo "$PROG: torch on level=$level ($(read_state))"
+		if [ "$seconds" -gt 0 ]; then
+			echo "$PROG: turning off after ${seconds}s (Ctrl-C turns off now)"
+			trap 'for l in $LEDS; do set_led "$l" 0 || true; done; echo; echo "$PROG: torch off"; exit 130' INT TERM
+			sleep "$seconds"
+			for led in $LEDS; do set_led "$led" 0 || true; done
+			echo "$PROG: torch off ($(read_state))"
+		fi
+		;;
+	off)
+		for led in $LEDS; do set_led "$led" 0 || { echo "$PROG: failed to clear $led" >&2; exit 1; }; done
+		echo "$PROG: torch off ($(read_state))"
+		;;
+esac

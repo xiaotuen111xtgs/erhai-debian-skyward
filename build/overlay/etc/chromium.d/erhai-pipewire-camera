@@ -1,0 +1,3 @@
+# erhai 1.1.3: let Chromium enumerate cameras via the PipeWire camera portal.
+# Same as chrome://flags/#enable-webrtc-pipewire-camera (or erhai-chrome-camera).
+export CHROMIUM_FLAGS="$CHROMIUM_FLAGS --enable-features=WebRtcPipeWireCamera"

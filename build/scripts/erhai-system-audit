@@ -1,0 +1,204 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-2.0-only
+"""Read-only audit for the 2026-12-27 field reports.
+
+Checks: rootfs ownership/permissions (manifest), leftover Debian 13/backport
+packages, active desktop session vs GNOME (erhai-torch extension), camera
+holders (libcamera is single-owner), browser players/camera support and
+charger wake state. No writes; use erhai-permission-fix --apply for fixes.
+
+  sudo erhai-system-audit
+  erhai-system-audit --check     # exit 1 if permission/legacy findings
+"""
+from __future__ import annotations
+import argparse, os, re, subprocess, sys, time
+from pathlib import Path
+
+LEGACY_PATTERNS = [
+    (re.compile(r'^libcamera0\.7\b'), 'old libcamera 0.7 (trixie/backports)', 'camera'),
+    (re.compile(r'^gstreamer1\.0-vaapi\b'), 'old gstreamer VA plugin (removed in 1.28)', 'camera'),
+    (re.compile(r'^libcamera0\.6\b'), 'old libcamera 0.6', 'camera'),
+    (re.compile(r'^erhai-iris-vaapi\b'), 'obsolete custom VA driver', 'camera'),
+    (re.compile(r'~bpo13'), 'trixie-backports package', 'backports'),
+]
+EXPECTED_GNOME = 'GNOME Shell 51 (clean 1.1.x image)'
+
+def run(argv, timeout=10):
+    try:
+        p = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                           stdin=subprocess.DEVNULL, timeout=timeout)
+        return p.returncode, p.stdout.decode('utf-8', 'replace')
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return -1, f'{type(e).__name__}: {e}'
+
+def section(t):
+    print(f'\n=== {t} ===')
+
+def cmdline():
+    try: return Path('/proc/cmdline').read_text().strip()
+    except OSError: return ''
+
+def uid_gid_name(p):
+    try:
+        st = os.lstat(p)
+        import pwd, grp
+        u = pwd.getpwuid(st.st_uid).pw_name
+        g = grp.getgrgid(st.st_gid).gr_name
+        return f'{u}:{g} {st.st_mode & 0o7777:04o}'
+    except Exception:
+        return '?'
+
+def main():
+    ap = argparse.ArgumentParser(description='erhai system/field-issue audit (read-only)')
+    ap.add_argument('--check', action='store_true', help='exit 1 on permission/legacy/desktop findings')
+    a = ap.parse_args()
+    findings = []
+    print(f'erhai-system-audit  {time.strftime("%Y-%m-%d %H:%M:%S")}  user={os.environ.get("SUDO_USER") or os.environ.get("USER","?")}  uid={os.geteuid()}')
+    print(f'/proc/cmdline: {cmdline()}')
+    try:
+        print('os-release: ' + '; '.join(l for l in Path('/etc/os-release').read_text().splitlines() if l.startswith(('PRETTY_NAME=','VERSION_CODENAME='))))
+    except OSError: pass
+
+    section('Filesystem ownership / permissions')
+    print(f'/etc: {uid_gid_name("/etc")}   /usr: {uid_gid_name("/usr")}   /home/erhai: {uid_gid_name("/home/erhai")}')
+    pf = Path('/usr/sbin/erhai-permission-fix')
+    if not pf.exists():
+        pf = Path('/usr/local/sbin/erhai-permission-fix')
+    if pf.exists():
+        rc, out = run([str(pf), '--audit', '--quiet', '--check'], 120)
+        lines = [l for l in out.splitlines() if l.startswith(('anomalies:', 'erhai-permission-fix: applied', '  WARN')) or 'expected' in l]
+        for l in lines[:25]:
+            print(l)
+        if rc == 1:
+            findings.append('ownership/permission anomalies (run: sudo erhai-permission-fix --apply)')
+        elif rc not in (0, 1):
+            print(f'erhai-permission-fix audit rc={rc}: {out.splitlines()[-1] if out.splitlines() else ""}')
+    else:
+        print('erhai-permission-fix not installed; check /etc ownership manually')
+        if not (Path('/etc').stat().st_uid == 0 and Path('/etc').stat().st_gid == 0):
+            findings.append('/etc is not root:root')
+
+    section('Leftover Debian 13 / backport packages (clean 1.1.x has libcamera 0.8 only)')
+    rc, out = run(['dpkg-query', '-W', '-f=${Package}\t${Version}\n'])
+    legacy = []; camera_legacy = []
+    for line in out.splitlines():
+        if '\t' not in line: continue
+        pkg, ver = line.split('\t', 1)
+        for pat, why, cat in LEGACY_PATTERNS:
+            if pat.search(pkg) or (pat.pattern == r'~bpo13' and pat.search(ver)):
+                legacy.append((pkg, ver, why, cat))
+                if cat == 'camera': camera_legacy.append(pkg)
+                break
+    if legacy:
+        for pkg, ver, why, cat in legacy:
+            print(f'  {pkg} {ver}  ({why})')
+        if camera_legacy:
+            findings.append('camera/media legacy packages: ' + ' '.join(sorted(set(camera_legacy))))
+            print('  -> camera/media cleanup (clean 1.1.x has libcamera 0.8 only, no gstreamer1.0-vaapi):')
+            print('     sudo apt purge ' + ' '.join(sorted(set(camera_legacy))) + ' && sudo apt autoremove')
+        if any(c == 'backports' for _, _, _, c in legacy):
+            findings.append('trixie-backports packages present (system is not a clean forky image)')
+            print('  -> ~bpo13 packages are not part of a clean 1.1.x image. Do not purge your desktop blindly;')
+            print('     check apt sources and consider a fresh 1.1.3 install (or purge only what you do not need).')
+    else:
+        print('  none detected')
+    print('  apt sources mentioning trixie/bookworm/backports:')
+    hits = 0
+    for base in ('/etc/apt/sources.list', '/etc/apt/sources.list.d'):
+        files = [Path(base)] if Path(base).is_file() else sorted(Path(base).glob('*')) if Path(base).is_dir() else []
+        for f in files:
+            try: txt = f.read_text(errors='replace')
+            except OSError: continue
+            for i, l in enumerate(txt.splitlines(), 1):
+                if l.strip().startswith('#') or not l.strip(): continue
+                if re.search(r'\b(trixie|bookworm|backports)\b', l):
+                    print(f'    {f}:{i}: {l.strip()[:140]}'); hits += 1
+    if not hits:
+        print('    none (standard forky only)')
+
+    section('Desktop session / GNOME Shell / flashlight')
+    rc, out = run(['loginctl', 'list-sessions', '--no-legend'])
+    sessions = []
+    for line in out.splitlines():
+        parts = line.split()
+        if parts: sessions.append(parts[0])
+    for sid in sessions:
+        rc2, so = run(['loginctl', 'show-session', sid, '-p', 'Name', '-p', 'Type', '-p', 'Active', '-p', 'Desktop', '-p', 'Service'])
+        d = dict(l.split('=', 1) for l in so.splitlines() if '=' in l)
+        if d.get('Active') == 'yes' and d.get('Name'):
+            print(f'  session {sid}: user={d.get("Name")} type={d.get("Type")} desktop={d.get("Desktop","-")} service={d.get("Service","-")}')
+    rc, ps = run(['ps', '-eo', 'comm,args'])
+    procs = {}
+    for l in ps.splitlines():
+        c = l.strip().split()[0] if l.strip() else ''
+        if c in ('gnome-shell','plasmashell','kwin_wayland','hyprland','sway','Xorg','Xwayland'):
+            procs[c] = procs.get(c, 0) + 1
+    print('  compositors/shells: ' + (', '.join(f'{k} x{v}' for k, v in sorted(procs.items())) or 'none'))
+    gnome = 'gnome-shell' in procs
+    print(f'  GNOME Shell running: {"yes" if gnome else "NO"}   (clean image: {EXPECTED_GNOME})')
+    if not gnome:
+        print('  -> erhai-torch / charge-indicator GNOME extensions are unavailable in this session;')
+        print('     log out and choose GNOME at the login screen, or test the torch without GNOME: sudo erhai-torch-ctl on / off')
+        if any(k in procs for k in ('plasmashell','kwin_wayland','hyprland','sway')):
+            findings.append('active session is not GNOME (GNOME extensions/torch UI unavailable)')
+    rc, out = run(['gsettings', 'get', 'org.gnome.shell', 'enabled-extensions'], 8) if gnome else (-1, '')
+    if gnome and out.strip(): print('  enabled-extensions: ' + out.strip())
+
+    section('Camera ownership / holders (libcamera allows one opener at a time)')
+    rc, out = run(['v4l2-ctl', '--list-devices'])
+    print('  ' + ' | '.join([l.strip() for l in out.splitlines() if l.strip().startswith(('Iris','Qualcomm','/dev/video'))])[:200])
+    holders = []
+    for p in Path('/proc').glob('[0-9]*'):
+        try:
+            comm = (p/'comm').read_text().strip()
+            for fd in (p/'fd').iterdir():
+                try: t = os.readlink(fd)
+                except OSError: continue
+                if t.startswith(('/dev/media', '/dev/video', '/dev/v4l-subdev')):
+                    holders.append((comm, p.name, t)); break
+        except OSError:
+            continue
+    if holders:
+        for comm, pid, dev in sorted(holders)[:20]:
+            print(f'  {comm} (pid {pid}) holds {dev}')
+        print('  -> a second camera application (or cam -l / libcamerasrc) will get "Device or resource busy".')
+        print('     Close the first camera app before opening another one, or run erhai-camera-diag after closing them.')
+    else:
+        print('  no camera holders right now')
+    rc, out = run(['sh', '-c', 'ls /dev/video* /dev/media* 2>/dev/null | wc -l'])
+    print(f'  V4L2/media nodes: {out.strip()}')
+    for b in ('google-chrome-stable','google-chrome','chromium','chromium-browser','firefox','mpv'):
+        rc, out = run(['sh', '-c', f'command -v {b} 2>/dev/null'])
+        if out.strip():
+            print(f'  browser/player: {b} -> {out.strip().splitlines()[0]}')
+    if Path('/usr/libexec/aarch64-linux-gnu/libcamera/v4l2-compat.so').exists():
+        print('  libcamera v4l2-compat.so present (used by erhai-chrome-camera --preload)')
+    print('  Chrome camera: enable chrome://flags/#enable-webrtc-pipewire-camera (or use erhai-chrome-camera);')
+    print('                 it uses the PipeWire camera portal, so close other camera apps first.')
+
+    section('Charging / wake state (quick view; full: sudo erhai-power-diag)')
+    for d in sorted(Path('/sys/class/power_supply').glob('*')):
+        try:
+            online = (d/'online').read_text().strip() if (d/'online').exists() else '-'
+            status = (d/'status').read_text().strip() if (d/'status').exists() else '-'
+            wake = (d/'wakeup').read_text().strip() if (d/'wakeup').exists() else '-'
+            print(f'  {d.name}: online={online} status={status} wakeup={wake}')
+        except OSError: pass
+    for p in ('/sys/power/wakeup_count', '/sys/power/state', '/sys/power/mem_sleep'):
+        try: print(f'  {p}: {Path(p).read_text().strip()}')
+        except OSError: pass
+    rc, out = run(['sh', '-c', "dmesg 2>/dev/null | grep -cE 'PM: suspend entry' || true"])
+    print(f'  PM suspend entries in this boot dmesg: {out.strip() or "?"}')
+    print('  If suspend wakes immediately only with the charger connected, run:')
+    print('    sudo erhai-power-diag --test-suspend    (with and without charger; see docs/POWER.md)')
+
+    section('Summary')
+    if findings:
+        for f in findings: print('  ! ' + f)
+    else:
+        print('  no permission/legacy/desktop findings')
+    if a.check and findings:
+        sys.exit(1)
+
+if __name__ == '__main__':
+    main()
