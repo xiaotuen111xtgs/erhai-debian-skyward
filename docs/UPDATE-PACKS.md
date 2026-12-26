@@ -7,6 +7,7 @@ They are **not** full rootfs images; the release zip is the clean install path.
 |---|---|---|---|---|
 | `erhai-update-pack-1.0.0-to-1.1.0.tar.gz` | 1.0.0 (Debian 13 trixie) | 1.1.0 (Debian forky) | `--scripts-only` | `--dist-upgrade-forky --yes` (in-place trixie→forky) |
 | `erhai-update-pack-1.1.0-to-1.1.1.tar.gz` | 1.1.0 (forky) | 1.1.1 (forky) | scripts + forky overlay | `--scripts-only`, `--dry-run`, `--root DIR` |
+| `erhai-update-pack-1.1.1-to-1.1.2.tar.gz` | 1.1.1 (forky) | 1.1.2 (forky) | scripts + forky overlay (env/mpv/focus/media/skyward) | `--scripts-only`, `--dry-run`, `--root DIR` |
 
 ## 1.0.0 → 1.1.0
 
@@ -52,6 +53,29 @@ sudo ./install.sh            # scripts + overlay (media/camera/Skyward, AV1 modu
 - Backups of replaced files: `/var/backups/erhai-update-1.1.0-to-1.1.1/`.
 - No kernel/boot/slot changes; the kernel is unchanged (only the `qcom-iris.ko`
   media module is replaced/backed up).
+
+## 1.1.1 → 1.1.2
+
+```sh
+tar -xzf erhai-update-pack-1.1.1-to-1.1.2.tar.gz
+cd erhai-update-pack-1.1.1-to-1.1.2
+sudo ./install.sh                 # scripts + forky overlay delta (default)
+sudo ./install.sh --scripts-only
+./install.sh --dry-run
+sudo reboot                       # needed for /etc/environment, profile.d, FocusCamera
+```
+
+- Fixes the three field reports without changing the kernel/base: (1)
+  `erhai-media-diag` false negatives + `LIBVA_DRIVER_NAME=qcom` in
+  `/etc/environment` + `/etc/mpv/mpv.conf` (`hwdec=auto-safe`); (2) Skyward
+  `skyward-to-android` mounts `/metadata` rw from the start and stops at exit 6
+  rather than rebooting with stale `occupied` state (`--allow-stale-state`
+  override); (3) `erhai-camera-diag --quick/--test-focus`, output to the session
+  user's home, focus/sensor subdev dumps, `erhai-focus-camera` stderr logging and
+  2-frame VCM settle. `skyward-switch-common.sh` robust remount; tests updated.
+- Backups: `/var/backups/erhai-update-1.1.1-to-1.1.2/`.
+- 1.1.0 users: apply the 1.1.1 pack first, then this one. 1.0.0 users: 1.1.0
+  pack first (in-place forky conversion), then 1.1.1, then 1.1.2.
 
 ## Verification
 

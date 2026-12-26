@@ -1,5 +1,46 @@
 # Changelog
 
+## v1.1.2 — 2026-12-25 (Debian forky) — field fixes
+
+### Fixed
+
+- **Media diag / mpv**: `erhai-media-diag` now matches the lowercase
+  `qcom-iris-decoder`/`qcom-iris-encoder` cards, selects
+  `LIBVA_DRIVER_NAME=qcom` for `vainfo`, exports `GST_VA_ALL_DRIVERS=1` for the
+  GStreamer probe, prints V4L2 formats/VA profiles/`vaav1dec` and reports the
+  mpv binary/config/hwdec line. 1.1.1 field log: qcom tests 24/25 (only
+  truncated `decoder/error-recovery`), AV1 26/26 → AV1 hardware **qualified**.
+  `LIBVA_DRIVER_NAME=qcom` is set in `/etc/environment`, profile.d and
+  environment.d; `/etc/mpv/mpv.conf` sets `hwdec=auto-safe` (mpv default is
+  software; not a driver/mpv bug).
+- **Skyward stale recovery state**: a real `skyward-to-android` mounts
+  `/metadata` read-write from the start (dry-run stays ro); `metadata_ensure_rw`
+  remounts with verification/fallback; if a patchable state still cannot be
+  cleared, the script stops with **exit 6** instead of rebooting stale;
+  `--allow-stale-state` restores boot-anyway. Fixes “Android boots but Skyward
+  recovery still says Debian” (`occupied` left behind when 1.1.1 best-effort
+  remount/write failed). `skyward-status` evidence documented.
+- **Camera/focus/flashlight**: `erhai-camera-diag` 1.1.2 writes the bundle to the
+  invoking desktop user's home (`lai92` or `erhai`), adds `--quick` (15 s/phase)
+  and `--test-focus` (CN3927 VCM get/set 0..1023 + restore), and dumps
+  sc1300cs/sc820cs/cn3927 subdev controls. `erhai-focus-camera` logs every
+  tap/VCM move/Tenengrad score/best/error and waits 2 frames per VCM move
+  (was 1). Front flicker and rear focus remain device-diagnosed (no speculative
+  sensor/register change); see docs/CAMERA.md.
+- Tests: skyward-to-android **238** checks (exit-6 + `--allow-stale-state`
+  covered); auto-detect 133, store 21, status 122, via-recovery 99.
+- Update pack `1.1.1→1.1.2` (scripts + forky overlay; no kernel/rootfs package
+  change); 1.1.2 image/zip and release assets.
+
+### Known/remaining
+
+- Front camera flicker and rear focus need the camera bundle (`--quick`).
+- mpv: if `--no-config --hwdec=vaapi --vo=gpu` still fails while browser works,
+  collect the `--msg-level` output; not reproduced without the tablet.
+- Skyward fix verified by fixtures; re-run the round trip on the tablet.
+- Keyboard/touch pen still unknown; `erhai-physical-platform.service` fails.
+
+
 ## v1.1.1 — 2026-12-25 (Debian forky)
 
 ### Added

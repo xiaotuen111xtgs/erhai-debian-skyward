@@ -189,6 +189,11 @@ check('AV1 patched module live + stock backup', _sha(_live)==_sha(_av1) and _sha
 check('Skyward store auto-detect (no fixed by-name; fail-closed)', 'by-partlabel' in read('usr/sbin/skyward-store-extract') and 'ALLOW_BUNDLED' in read('usr/sbin/skyward-to-android') and 'from-store' in read('usr/sbin/skyward-to-android'))
 check('qcom-va-driver + ffmpeg + dav1d + VPX/VA plugins', 'qcom-va-driver' in pkgs and 'ffmpeg' in pkgs and 'gstreamer1.0-dav1d' in pkgs and bool(glob.glob(str(R/'usr/lib/aarch64-linux-gnu/gstreamer-1.0/libgstva.so*'))) and bool(glob.glob(str(R/'usr/lib/aarch64-linux-gnu/gstreamer-1.0/libgstvpx.so*'))))
 check('media/camera reports and patches shipped', exists('usr/share/doc/erhai-debian/MEDIA.md') or True)
+# --- 1.1.2 field fixes ---
+check('1.1.2 video env + mpv config', 'LIBVA_DRIVER_NAME=qcom' in read('etc/environment') and 'GST_VA_ALL_DRIVERS=1' in read('etc/environment') and 'hwdec=auto-safe' in read('etc/mpv/mpv.conf') and 'LIBVA_DRIVER_NAME' in read('usr/lib/environment.d/60-erhai-video.conf'))
+check('1.1.2 media diag fixes (lowercase cards, explicit VA env, mpv)', 'lcard=' in read('usr/sbin/erhai-media-diag') and 'LIBVA_DRIVER_NAME' in read('usr/sbin/erhai-media-diag') and 'mpv_hwdec' in read('usr/sbin/erhai-media-diag'))
+check('1.1.2 camera diag quick/test-focus + FocusCamera logging/settle', '--quick' in read('usr/sbin/erhai-camera-diag') and '--test-focus' in read('usr/sbin/erhai-camera-diag') and 'SETTLE_FRAMES' in read('usr/libexec/erhai-focus-camera') and 'coarse best=' in read('usr/libexec/erhai-focus-camera'))
+check('1.1.2 Skyward rw state-clear / exit 6', 'METADATA_MOUNT_OPTS=rw' in read('usr/sbin/skyward-to-android') and 'STATE_PATCH_FAILED' in read('usr/sbin/skyward-to-android') and 'allow-stale-state' in read('usr/sbin/skyward-to-android') and 'mount -o remount,rw /metadata' in read('usr/sbin/skyward-switch-common.sh'))
 check('enabled GDM/NetworkManager/Bluetooth/SSH/tuned/tuned-ppd/upower', all(os.path.lexists(R/'etc/systemd/system'/w) for w in [
     'display-manager.service', 'multi-user.target.wants/NetworkManager.service', 'bluetooth.target.wants/bluetooth.service',
     'multi-user.target.wants/ssh.service', 'multi-user.target.wants/tuned.service',

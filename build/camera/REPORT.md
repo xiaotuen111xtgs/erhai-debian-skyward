@@ -703,3 +703,25 @@ External:
 - [GNOME Snapshot TROUBLESHOOTING.md / source](https://gitlab.gnome.org/GNOME/snapshot) (also in Debian source `gnome-snapshot` 48.0.1-1: `TROUBLESHOOTING.md`, `src/application.rs`, `src/widgets/camera.rs`, `aperture/src/device_provider.rs`)
 - [libcamera patch: rename soft_simple → softisp](https://lists.libcamera.org/pipermail/libcamera-devel/2026-August/061212.html)
 - [GStreamer gtk4paintablesink documentation](https://gstreamer.freedesktop.org/documentation/gtk4/)
+
+## 11. 1.1.2 field report and diagnostics (2026-12-25)
+
+Field report: complete camera log was not obtained; **front camera shows
+occasional flicker**; **rear camera cannot focus**. No camera bundle was
+received with the media/Skyward log, so these are diagnostic changes and
+checks, not claimed hardware fixes.
+
+* Receiver: default output now follows the invoking desktop user's home
+  (`lai92` as well as `erhai`); 1.1.1 preferred `/home/erhai` when it existed,
+  which can put the bundle in the wrong account's home. Adds `--quick`
+  (15 s/phase, 1 s lead) and `--test-focus` (CN3927 VCM get/set 0..1023 and
+  restore); preflight dumps sc1300cs/sc820cs/cn3927 subdev controls.
+* `erhai-focus-camera`: logs tap, VCM move, Tenengrad scores, coarse best,
+  low-detail revert, chosen focus and errors to stderr (`app-focus-camera.log`
+  in the bundle); waits 2 frames (~70 ms) after each VCM move instead of 1.
+  GNOME Snapshot's simple IPA has no autofocus; only FocusCamera sweeps the
+  CN3927 VCM in software.
+* Front flicker: receiver now captures sc820cs controls (exposure/gain/vblank/
+  flip; no 50 Hz anti-flicker control in this driver/simple IPA), csiphy5 and
+  sc820cs dmesg/journal, cam capture log, IPA pairing, PipeWire/portal state.
+  No speculative sensor/register change is made without the bundle.

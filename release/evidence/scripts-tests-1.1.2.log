@@ -1,0 +1,9 @@
+=== 1.1.2 script tests (2026-12-25) ===
+test-skyward-to-android: 238 passed, 0 failed
+test-skyward-auto-detect: 133 passed, 0 failed
+test-skyward-store-extract: 21 passed, 0 failed
+test-skyward-status: 122 passed, 0 failed
+test-skyward-to-android-via-recovery: 99 passed, 0 failed
+test-skyward-request-debian: 164 passed, 0 failed
+test-skyward-backup-android: 87 passed, 0 failed
+test-erhai-compat: 39 passed, 0 failed
