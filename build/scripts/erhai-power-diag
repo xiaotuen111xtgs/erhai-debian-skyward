@@ -1,30 +1,43 @@
 #!/usr/bin/python3
 # SPDX-License-Identifier: GPL-2.0-only
-"""Charger / suspend / wake / shutdown log receiver for erhai (1.1.3).
+"""Charger / suspend / wake / shutdown log receiver for erhai (1.1.4).
 
-  sudo erhai-power-diag                  # collect now (read-only)
-  sudo erhai-power-diag --test-suspend   # also run `systemctl suspend` and
-                                         # record whether it stays asleep; wake
-                                         # the tablet as usual to continue
+  sudo erhai-power-diag                    # read-only collection
+  sudo erhai-power-diag --test-suspend     # collect, then run systemctl suspend
+  sudo erhai-power-diag --allow-charge     # test suspend even with the charger
   sudo erhai-power-diag --output DIR --user USER
 
-Writes a bundle + .tar.gz (default ~/erhai-power-diag-<ts> for the desktop
-user, like erhai-camera-diag). Includes power supplies, wakeup_sources,
-suspend stats, dmesg, journal, pstore/ramoops, previous-boot journal and
-last -x. No sysfs writes; --test-suspend is the only state-changing action.
-
-Why: field report 2026-12-27 — with the charger connected suspend wakes
-immediately (automatic idle suspend still works) and power-off appears to
-auto-boot. Suspend/resume is kernel/PM, power-off reboot can be ABL charging
-boot or a panic/watchdog; boot.img (Ubuntu erhai kernel for Debian; Android kernel for Android) / init_boot (boot ramdisk)
-do not control sleep or wake. This bundle separates those layers.
+1.1.4 fixes from the 2026-12-27 bundles:
+* `/sys/power/wakeup_count` read blocks while a wakeup event is in progress
+  (pm_get_wakeup_count(block=true)); with the charger, erhai's qcom_battmgr
+  keeps `qcom-battmgr-charge` active, so the 1.1.3 script hung there. Every
+  potentially blocking read now has a timeout; wakeup_sources is read first.
+* wakeup_sources columns are parsed correctly (active_now = active_since != 0;
+  total_time/wakeup_count/last_change shown separately; history is not called
+  "active").
+* --test-suspend skips by default when a charger is online/active (the custom
+  charging driver vetoes suspend; reading wakeup_count blocks); it reports
+  that instead of hanging. Use erhai-charge-suspend (opt-in sleep-hook) or
+  unplug; --allow-charge tries anyway.
+* actual suspend is detected from dmesg/journal, not from systemctl's exit
+  time (systemctl can return before the sleep starts); previous-boot end is
+  classified (reboot.target vs poweroff.target vs panic) via journal -b -1,
+  which tells a userspace reboot apart from ABL auto-boot.
+* Ctrl-C finalises a partial bundle (no traceback); `last` is optional.
+* collects charge_behaviour/charge_control_*, KDE PowerDevil config and the
+  user journal for the previous boot.
 """
 from __future__ import annotations
-import argparse, getpass, grp, os, pwd, shutil, subprocess, sys, tarfile, time
+import argparse, getpass, os, pwd, re, shutil, subprocess, sys, tarfile, time
 from pathlib import Path
 
 PROG = 'erhai-power-diag'
-VERSION = '1.1.3'
+VERSION = '1.1.4'
+BAT = '/sys/class/power_supply/qcom-battmgr-bat'
+USB = '/sys/class/power_supply/qcom-battmgr-usb'
+UCSI = '/sys/class/power_supply/ucsi-source-psy-pmic_glink.ucsi.01'
+WAKELOCKS = '/sys/kernel/debug/wakeup_sources'
+WAKEUP_COUNT = '/sys/power/wakeup_count'
 
 def run(argv, timeout=20):
     try:
@@ -40,12 +53,83 @@ def read(path, limit=200000):
     except OSError:
         return None
 
+def read_timeout(path, timeout=2, limit=200000):
+    """Read a sysfs/debugfs file that may block (e.g. /sys/power/wakeup_count)."""
+    t = shutil.which('timeout')
+    if t:
+        r, o = run([t, str(timeout), 'cat', path], timeout + 3)
+        if r == 124:
+            return None, 'timeout'
+        if r != 0:
+            return None, f'rc={r}'
+        return o[:limit], None
+    try:
+        return Path(path).read_text(errors='replace')[:limit], None
+    except OSError as e:
+        return None, str(e)
+
 def write(path, text):
     try:
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         Path(path).write_text(text if text is not None else '')
     except OSError as e:
         print(f'{PROG}: warning: cannot write {path}: {e}', file=sys.stderr)
+
+def parse_wakeup_sources(text):
+    """Parse /sys/kernel/debug/wakeup_sources into dicts (active_now = active_since != 0)."""
+    out = []
+    if not text:
+        return out
+    for line in text.splitlines():
+        if not line.strip() or line.startswith('name'):
+            continue
+        p = line.split()
+        if len(p) < 10:
+            continue
+        try:
+            vals = [int(x) for x in p[1:10]]
+        except ValueError:
+            continue
+        out.append({
+            'name': p[0], 'active_count': vals[0], 'event_count': vals[1],
+            'wakeup_count': vals[2], 'expire_count': vals[3], 'active_since': vals[4],
+            'total_time': vals[5], 'max_time': vals[6], 'last_change': vals[7],
+            'prevent_suspend_time': vals[8], 'active_now': vals[4] != 0,
+        })
+    return out
+
+def _ps_attr(ps, name, timeout=1):
+    v, _ = read_timeout(f'/sys/class/power_supply/{ps}/{name}', timeout, 4000)
+    return v.strip() if v else None
+
+def charger_state():
+    usb = _ps_attr('qcom-battmgr-usb', 'online')
+    ucsi = _ps_attr('ucsi-source-psy-pmic_glink.ucsi.01', 'online')
+    beh = _ps_attr('qcom-battmgr-bat', 'charge_behaviour')
+    status = _ps_attr('qcom-battmgr-bat', 'status')
+    try:
+        online = (usb == '1') or (ucsi == '1')
+    except Exception:
+        online = False
+    return {'usb_online': usb, 'ucsi_online': ucsi, 'online': online,
+            'charge_behaviour': beh, 'status': status}
+
+def classify_previous_boot(text):
+    if not text:
+        return 'unknown (no previous-boot journal available)'
+    t = text
+    rb = ('systemd-reboot.service' in t) or ('Reached target reboot.target' in t) or ('reboot.target - System Reboot' in t)
+    po = ('systemd-poweroff.service' in t) or ('Reached target poweroff.target' in t) or ('poweroff.target - System Power Off' in t)
+    panic = bool(re.search(r'Kernel panic|watchdog: BUG|watchdog: hard lockup|systemd-shutdown.*reboot', t))
+    if panic:
+        return 'panic/watchdog'
+    if rb and not po:
+        return 'clean-reboot'
+    if po and not rb:
+        return 'clean-poweroff'
+    if rb and po:
+        return 'ambiguous'
+    return 'unknown'
 
 def detect_user(explicit):
     if explicit:
@@ -62,9 +146,10 @@ def main():
     ap = argparse.ArgumentParser(description='erhai charger/suspend/wake/shutdown log receiver')
     ap.add_argument('--output', default='', help='bundle directory (default: USER home/erhai-power-diag-<ts>)')
     ap.add_argument('--user', default='', help='desktop user (default: SUDO_USER or lai92/erhai)')
-    ap.add_argument('--test-suspend', action='store_true', help='run systemctl suspend and record what happens (wake the tablet to continue)')
+    ap.add_argument('--test-suspend', action='store_true', help='after collecting, run systemctl suspend and record whether it actually sleeps')
+    ap.add_argument('--allow-charge', action='store_true', help='with --test-suspend: try suspend even when the charger is online (may block/veto)')
+    ap.add_argument('--resume-timeout', type=int, default=120, help='seconds to wait for resume after a suspend starts (default 120)')
     ap.add_argument('--allow-nonroot', action='store_true', help='allow partial collection without root')
-    ap.add_argument('--seconds', type=int, default=20, help='seconds to wait after suspend command returns immediately (default 20)')
     ap.add_argument('--version', action='store_true')
     a = ap.parse_args()
     if a.version:
@@ -83,201 +168,261 @@ def main():
         sys.exit(f'{PROG}: output exists: {out}')
     (out/'preflight').mkdir(parents=True, exist_ok=True)
     (out/'post').mkdir(parents=True, exist_ok=True)
-    facts = []
+    facts, cmds, notes = [], [], []
     def fact(k, v):
-        v = ' '.join(str(v).split())[:300]
-        facts.append(f'{k}={v}')
-    fact('tool_version', VERSION); fact('date', time.strftime('%Y-%m-%dT%H:%M:%S%z'))
-    fact('user', user); fact('root', os.geteuid() == 0)
-    print(f'{PROG} {VERSION}: collecting into {out}')
-
-    # --- identity -----------------------------------------------------------
-    cmds = []
-    def cap(name, argv, timeout=20, rc=False):
+        facts.append(f'{k}={" ".join(str(v).split())[:300]}')
+    def cap(name, argv, timeout=20):
         r, o = run(argv, timeout)
         write(out/name, o)
         cmds.append(f'$ {" ".join(argv)} -> rc={r}')
-        return o
-    cap('preflight/uname.txt', ['uname', '-a'])
-    fact('cmdline', read('/proc/cmdline') or '')
-    fact('uptime', read('/proc/uptime') or '')
-    cap('preflight/os-release.txt', ['cat', '/etc/os-release'])
-    cap('preflight/last-x.txt', ['last', '-x'], 15)
-    cap('preflight/journal-boots.txt', ['journalctl', '--list-boots', '--no-pager'], 15)
-    cap('preflight/inhibitors.txt', ['systemd-inhibit', '--list'], 15)
-    cap('preflight/loginctl.txt', ['loginctl', 'list-sessions', '--no-legend'], 10)
-    cap('preflight/systemctl-failed.txt', ['systemctl', '--failed', '--no-pager'], 15)
-    for f in ('/etc/systemd/sleep.conf', '/etc/systemd/logind.conf',
-              '/etc/systemd/logind.conf.d', '/usr/lib/systemd/logind.conf',
-              '/etc/systemd/sleep.conf.d', '/etc/UPower/UPower.conf'):
-        p = Path(f)
-        if p.is_file():
-            write(out/'preflight'/('conf-'+p.name), read(p) or '')
-        elif p.is_dir():
-            for c in sorted(p.glob('*.conf')):
-                write(out/'preflight'/('conf-'+c.name), read(c) or '')
-
-    # --- power supplies / PM state -----------------------------------------
-    ps = []
-    for d in sorted(Path('/sys/class/power_supply').glob('*')):
-        if not d.is_dir() and not d.is_symlink():
-            continue
-        ps.append(d.name)
-        for attr in ('uevent', 'online', 'status', 'capacity', 'charge_type',
-                     'wakeup', 'wakeup_count', 'type', 'present', 'voltage_now',
-                     'current_now', 'temp'):
-            v = read(d/attr, 4000)
-            if v is not None:
-                write(out/'preflight'/f'power-{d.name}-{attr}.txt', v)
-        fact(f'power_{d.name}_online', read(d/'online') or '-')
-        fact(f'power_{d.name}_status', read(d/'status') or '-')
-        fact(f'power_{d.name}_wakeup', read(d/'wakeup') or '-')
-    fact('power_supplies', ' '.join(ps))
-    for p in ('/sys/power/state', '/sys/power/mem_sleep', '/sys/power/wakeup_count',
-              '/sys/power/pm_debug_messages', '/sys/power/pm_test',
-              '/sys/power/disk', '/sys/power/resume', '/sys/power/resume_offset',
-              '/sys/kernel/debug/suspend_stats', '/sys/kernel/debug/wakeup_sources',
-              '/sys/class/wakeup'):
-        v = read(p, 200000)
-        if v is not None:
-            write(out/'preflight'/('pm-'+p.replace('/','_').lstrip('_')), v)
-    # /sys/class/wakeup/* details when present
-    wk = Path('/sys/class/wakeup')
-    if wk.is_dir():
-        lines = []
+        return o, r
+    def finish(aborted=False):
+        write(out/'summary.txt', '\n'.join(
+            [f'{PROG} {VERSION} -- summary', f'generated: {time.strftime("%Y-%m-%dT%H:%M:%S%z")}',
+             f'bundle: {out}', f'tar: {out}.tar.gz', f'user: {user}', f'aborted: {"yes" if aborted else "no"}', ''] +
+            facts + ['', '=== automatic observations ==='] + ['* '+n for n in notes] + ['', '=== files ===', ''] +
+            [str(p.relative_to(out)) for p in sorted(out.rglob('*')) if p.is_file()]) + '\n')
+        write(out/'commands.log', '\n'.join(cmds) + '\n')
+        tar = Path(str(out) + '.tar.gz')
         try:
-            for d in sorted(wk.glob('wakeup*')):
-                n = read(d/'name'); act = read(d/'active_count'); ev = read(d/'event_count')
-                lines.append(f'{d.name}\tname={n}\tactive_count={act}\tevent_count={ev}')
-        except OSError:
-            lines.append('(wakeup class unreadable)')
-        write(out/'preflight/wakeup-class.txt', '\n'.join(lines)+'\n')
-
-    # --- dmesg / journals ---------------------------------------------------
-    cap('preflight/dmesg-full.txt', ['dmesg'], 20)
-    rc, dm = run(['sh', '-c', "dmesg | grep -iE 'PM:|suspend|resume|wakeup|charg|usb|pmic|batt|glink|ucsi|typec|wlan|rtc|panic|watchdog|reboot|power|sc8547|wcd939x|extcon|abort'"], 20)
-    write(out/'preflight/dmesg-filtered.txt', dm)
-    for label, argv in [
-        ('journal-kernel.txt', ['journalctl', '-b', '-k', '--no-pager']),
-        ('journal-suspend.txt', ['journalctl', '-b', '-u', 'systemd-suspend', '-u', 'systemd-hibernate', '-u', 'systemd-logind', '-u', 'systemd-shutdown', '-u', 'systemd-poweroff', '--no-pager']),
-        ('journal-system.txt', ['journalctl', '-b', '-p', 'warning', '--no-pager']),
-    ]:
-        cap('preflight/'+label, argv, 30)
-    prev = 'previous boot journal tail (best effort)'
-    rc, po = run(['journalctl', '-b', '-1', '-n', '400', '--no-pager'], 30)
-    write(out/'preflight/journal-previous-boot.txt', po or prev)
-    # pstore/ramoops (panic/watchdog evidence)
-    pstore = Path('/sys/fs/pstore')
-    if pstore.is_dir():
-        try:
-            names = sorted(p.name for p in pstore.iterdir() if p.is_file())
-        except OSError:
-            names = []
+            with tarfile.open(tar, 'w:gz') as t:
+                t.add(out, arcname=out.name)
+        except OSError as e:
+            print(f'{PROG}: warning: cannot create {tar}: {e}', file=sys.stderr)
+            tar = None
+        if pw and os.geteuid() == 0:
+            for p in [out, tar] + list(out.rglob('*')):
+                if p is None or not p.exists():
+                    continue
+                try: os.chown(p, pw.pw_uid, pw.pw_gid)
+                except OSError: pass
+        print(f'{PROG} {VERSION} -- summary')
+        print(f'Bundle:   {out}')
+        if tar: print(f'Tarball:  {tar}')
+        for n in notes:
+            print('* ' + n)
+        return tar
+    try:
+        fact('tool_version', VERSION); fact('date', time.strftime('%Y-%m-%dT%H:%M:%S%z'))
+        fact('user', user); fact('root', os.geteuid() == 0)
+        print(f'{PROG} {VERSION}: collecting into {out}')
+        # --- identity ---------------------------------------------------
+        cap('preflight/uname.txt', ['uname', '-a'])
+        fact('cmdline', read('/proc/cmdline') or '')
+        fact('uptime', read('/proc/uptime') or '')
+        cap('preflight/os-release.txt', ['cat', '/etc/os-release'])
+        if shutil.which('last'):
+            r, o = run(['last', '-x'], 15)
+            write(out/'preflight/last-x.txt', o); cmds.append(f'$ last -x -> rc={r}')
+        else:
+            write(out/'preflight/last-x.txt', '(last not installed; use journalctl --list-boots / previous-boot end)\n')
+        cap('preflight/journal-boots.txt', ['journalctl', '--list-boots', '--no-pager'], 15)
+        cap('preflight/inhibitors.txt', ['systemd-inhibit', '--list'], 15)
+        cap('preflight/loginctl.txt', ['loginctl', 'list-sessions', '--no-legend'], 10)
+        cap('preflight/systemctl-failed.txt', ['systemctl', '--failed', '--no-pager'], 15)
+        for f in ('/etc/systemd/sleep.conf', '/etc/systemd/logind.conf', '/usr/lib/systemd/logind.conf',
+                  '/etc/UPower/UPower.conf', '/etc/xdg/powermanagementprofilesrc'):
+            if Path(f).is_file(): write(out/'preflight'/('conf-'+Path(f).name), read(f) or '')
+        for d in ('/etc/systemd/logind.conf.d', '/etc/systemd/sleep.conf.d'):
+            if Path(d).is_dir():
+                for c in sorted(Path(d).glob('*')):
+                    if c.is_file(): write(out/'preflight'/('conf-'+c.name), read(c) or '')
+        if pw:
+            for f in ('.config/powerdevilrc', '.config/powermanagementprofilesrc'):
+                p = Path(pw.pw_dir)/f
+                if p.is_file(): write(out/'preflight'/('user-'+Path(f).name), read(p) or '')
+        # --- power supplies --------------------------------------------
+        ps = []
+        for d in sorted(Path('/sys/class/power_supply').glob('*')):
+            if not d.is_dir() and not d.is_symlink(): continue
+            ps.append(d.name)
+            for attr in ('uevent', 'online', 'status', 'capacity', 'charge_type', 'charge_behaviour',
+                         'charge_control_start_threshold', 'charge_control_end_threshold',
+                         'charge_contract', 'wakeup', 'wakeup_count', 'type', 'present',
+                         'voltage_now', 'current_now', 'temp'):
+                v, err = read_timeout(d/attr, 1, 20000)
+                if v is not None: write(out/'preflight'/f'power-{d.name}-{attr}.txt', v)
+            fact(f'power_{d.name}_online', read(d/'online') or '-')
+            fact(f'power_{d.name}_status', read(d/'status') or '-')
+            fact(f'power_{d.name}_charge_behaviour', read(d/'charge_behaviour') or '-')
+        fact('power_supplies', ' '.join(ps))
+        # PM state: read wakeup_sources BEFORE wakeup_count (the latter can block!)
+        pmdir = out/'preflight'
+        ws_txt, ws_err = read_timeout(WAKELOCKS, 3)
+        if ws_txt is not None:
+            write(pmdir/'pm-sys_kernel_debug_wakeup_sources', ws_txt)
+        else:
+            write(pmdir/'pm-sys_kernel_debug_wakeup_sources', f'(read failed: {ws_err})\n')
+        wc, wc_err = read_timeout(WAKEUP_COUNT, 2)
+        if wc is not None:
+            write(pmdir/'pm-sys_power_wakeup_count', wc)
+            fact('wakeup_count', wc.strip())
+        else:
+            write(pmdir/'pm-sys_power_wakeup_count', f'(BLOCKED/timeout: {wc_err}; a wakeup event is in progress)\n')
+            fact('wakeup_count', 'BLOCKED')
+        for p in ('/sys/power/state', '/sys/power/mem_sleep', '/sys/power/pm_debug_messages',
+                  '/sys/power/pm_test', '/sys/power/disk', '/sys/power/resume',
+                  '/sys/power/resume_offset'):
+            v = read(p, 4000)
+            if v is not None: write(pmdir/('pm-'+p.replace('/','_').lstrip('_')), v)
+        ss, _ = read_timeout('/sys/kernel/debug/suspend_stats', 2)
+        if ss is not None: write(pmdir/'pm-sys_kernel_debug_suspend_stats', ss)
+        wclass = []
+        wk = Path('/sys/class/wakeup')
+        if wk.is_dir():
+            try:
+                for d in sorted(wk.glob('wakeup*')):
+                    n = read(d/'name'); act = read(d/'active_count'); ev = read(d/'event_count')
+                    wclass.append(f'{d.name}\tname={n}\tactive_count={act}\tevent_count={ev}')
+            except OSError:
+                wclass.append('(wakeup class unreadable)')
+        write(pmdir/'wakeup-class.txt', '\n'.join(wclass)+'\n')
+        devs = []
+        for d in sorted(Path('/sys/class/power_supply').glob('*')):
+            for attr in ('wakeup', 'wakeup_count', 'wakeup_abort_count'):
+                if (d/attr).exists():
+                    devs.append(f'{d.name}/{attr}={read(d/attr) or ""}'.strip())
+        write(pmdir/'wakeup-attributes.txt', '\n'.join(devs)+'\n')
+        # --- dmesg / journals -----------------------------------------
+        cap('preflight/dmesg-full.txt', ['dmesg'], 20)
+        dm = cap('preflight/dmesg-filtered.txt', ['sh', '-c', "dmesg | grep -iE 'PM:|suspend|resume|wakeup|charg|qcom-battmgr|usb|pmic|batt|glink|ucsi|typec|wlan|rtc|panic|watchdog|reboot|power|sc8547|wcd939x|extcon|abort'"], 20)[0]
+        for label, argv in [
+            ('journal-kernel.txt', ['journalctl', '-b', '-k', '--no-pager']),
+            ('journal-suspend.txt', ['journalctl', '-b', '-u', 'systemd-suspend', '-u', 'systemd-hibernate', '-u', 'systemd-logind', '-u', 'systemd-shutdown', '-u', 'systemd-poweroff', '-u', 'systemd-reboot', '--no-pager']),
+            ('journal-system.txt', ['journalctl', '-b', '-p', 'warning', '--no-pager']),
+        ]:
+            cap('preflight/'+label, argv, 30)
+        # previous boot: more context + explicit shutdown-end classification
+        po, prc = cap('preflight/journal-previous-boot.txt', ['journalctl', '-b', '-1', '-n', '2000', '--no-pager'], 30)
+        prev_ctx = cap('preflight/previous-boot-shutdown.txt', ['sh', '-c', "journalctl -b -1 -n 2000 --no-pager | grep -iE 'reboot|poweroff|shutdown|logind|powerdevil|systemd-reboot|systemd-poweroff|System is|requested|panic|watchdog|halt|kexec' | tail -300"], 30)[0]
+        prev_end = classify_previous_boot(po + '\n' + prev_ctx)
+        write(out/'preflight/previous-boot-end.txt', f'previous boot ended: {prev_end}\n\n' + prev_ctx[-12000:])
+        fact('previous_boot_end', prev_end)
+        cap('preflight/journal-previous-logind.txt', ['sh', '-c', "journalctl -b -1 -u systemd-logind --no-pager"], 20)
+        cap('preflight/journal-previous-user-power.txt', ['sh', '-c', "journalctl -b -1 _UID=1001 --no-pager | grep -iE 'powerdevil|shutdown|reboot|power|suspend|logind' | tail -200"], 20)
+        # pstore/ramoops
+        pstore = Path('/sys/fs/pstore'); names = []
+        if pstore.is_dir():
+            try: names = sorted(p.name for p in pstore.iterdir() if p.is_file())
+            except OSError: pass
         fact('pstore_files', ' '.join(names) or 'none')
         if names:
             d = out/'preflight/pstore'; d.mkdir(exist_ok=True)
             for n in names:
-                try:
-                    shutil.copy2(pstore/n, d/n)
-                except OSError:
-                    write(d/n, read(pstore/n) or '(unreadable)')
-    # ABL/Skyward misc BCB, read-only peek (first 2048 bytes)
-    bcb = ''
-    for part in (Path('/dev/disk/by-partlabel/misc'), Path('/dev/block/by-name/misc')):
-        try:
-            if part.exists():
-                with open(part, 'rb') as f:
-                    raw = f.read(2048)
-                bcb = raw.replace(b'\0', b'|').decode('ascii', 'replace')
-                fact('misc_path', str(part)); break
-        except OSError:
-            pass
-    if bcb:
-        write(out/'preflight/misc-bcb.txt', bcb)
-        fact('misc_bcb', bcb[:160])
-
-    # --- optional suspend test ---------------------------------------------
-    if a.test_suspend:
-        t0 = time.time()
-        print(f'{PROG}: running systemctl suspend (wake the tablet as usual to continue)...')
-        r, o = run(['systemctl', 'suspend'], 60)
-        t1 = time.time()
-        write(out/'test-suspend.txt',
-              f'$ systemctl suspend -> rc={r} elapsed={t1-t0:.2f}s\n{o}\n'
-              + ('Immediate return (<5 s) while charger connected: a wakeup source or charger/PMIC IRQ aborted suspend.\n'
-                 if (t1-t0) < 5 else 'Returned after more than 5 s (device likely stayed asleep and was woken).\n'))
-        fact('test_suspend_elapsed_s', f'{t1-t0:.2f}')
-        # post-suspend state
-        cap('post/dmesg-full.txt', ['dmesg'], 20)
-        rc, dm2 = run(['sh', '-c', "dmesg | grep -iE 'PM:|suspend|resume|wakeup|charg|usb|pmic|batt|glink|ucsi|typec|wlan|rtc|panic|watchdog|abort' | tail -120"], 20)
-        write(out/'post/dmesg-filtered.txt', dm2)
-        cap('post/journal-suspend.txt', ['journalctl', '-b', '-u', 'systemd-suspend', '-u', 'systemd-logind', '--no-pager'], 30)
-        cap('post/wakeup-count.txt', ['cat', '/sys/power/wakeup_count'])
-        for p in ('/sys/kernel/debug/wakeup_sources', '/sys/kernel/debug/suspend_stats'):
-            v = read(p, 200000)
-            if v is not None:
-                write(out/'post'/('pm-'+p.replace('/','_').lstrip('_')), v)
-
-    # --- summary ------------------------------------------------------------
-    dm = read(out/'preflight/dmesg-filtered.txt') or ''
-    susp = [l for l in dm.splitlines() if 'PM: suspend' in l][-8:]
-    wk_src = read(out/'preflight/pm-sys_kernel_debug_wakeup_sources') or ''
-    active = []
-    for l in wk_src.splitlines()[1:]:
-        parts = l.split()
-        if len(parts) >= 7:
+                try: shutil.copy2(pstore/n, d/n)
+                except OSError: write(d/n, read(pstore/n) or '(unreadable)')
+        # misc BCB read-only peek
+        for part in (Path('/dev/disk/by-partlabel/misc'), Path('/dev/block/by-name/misc')):
             try:
-                ac = int(parts[-4])
-                if ac > 0:
-                    active.append((ac, l[:160]))
-            except ValueError:
-                pass
-    active.sort(reverse=True)
-    notes = []
-    if 'PM: suspend entry' in dm:
-        notes.append('dmesg has PM suspend entries; see preflight/dmesg-filtered.txt for immediate exit vs real resume.')
-    else:
-        notes.append('no PM suspend entry in this boot dmesg; run --test-suspend with and without the charger.')
-    if active:
-        notes.append('active wakeup_sources (inspect the top entries; disable only the responsible one):')
-        notes += [f'  {a} {l}' for a, l in active[:8]]
-    for d in sorted(Path('/sys/class/power_supply').glob('*')):
-        on = read(d/'online')
-        wk = read(d/'wakeup')
-        if on is not None and on.strip() == '1':
-            notes.append(f'charger/USB online: {d.name} (wakeup={wk or "?"})')
-    if (out/'preflight/pstore').is_dir() and any((out/'preflight/pstore').iterdir()):
-        notes.append('pstore/ramoops contains a previous-boot log: read it for panic/watchdog/reboot-reason evidence.')
-    if (out/'preflight/journal-previous-boot.txt').stat().st_size > 20:
-        notes.append('previous-boot journal tail captured: check for systemd-shutdown, watchdog or panic before a power-off auto-boot.')
-    notes += [
-        'Debian boots the Ubuntu erhai kernel from boot.img + vendor_boot + Skyward init_boot; Android uses the saved Android boot.img.',
-        'init_boot is the boot ramdisk (Skyward init/switch_root) and does not run after boot, so it cannot cause suspend wake or power-off auto-boot.',
-        'boot.img (Ubuntu kernel) can affect suspend/resume (kernel/PM), but cannot power the tablet on from off: a power-off auto-boot with the charger is most likely ABL/firmware charging boot (test power-off in Android with the same charger), or a kernel panic/watchdog (check pstore + journal -b -1; cmdline has panic=15 and erhai.watchdog=600).',
-        'Immediate resume from suspend is a kernel/PM wakeup source (charger/USB/PMIC, Wi-Fi, RTC...); see wakeup_sources above. Do NOT hand-edit boot.img/init_boot; run the Android power-off test and send this bundle.',
-    ]
-    summary = [f'{PROG} {VERSION} -- summary', f'generated: {time.strftime("%Y-%m-%dT%H:%M:%S%z")}',
-               f'bundle: {out}', f'tar: {out}.tar.gz', f'user: {user}', ''] + facts + ['',
-               '=== automatic observations ==='] + ['* '+n for n in notes] + ['', '=== files ===', '']
-    for p in sorted(out.rglob('*')):
-        if p.is_file(): summary.append(str(p.relative_to(out)))
-    write(out/'summary.txt', '\n'.join(summary)+'\n')
-    write(out/'commands.log', '\n'.join(cmds)+'\n')
-    # tar + ownership
-    tar = Path(str(out)+'.tar.gz')
-    with tarfile.open(tar, 'w:gz') as t:
-        t.add(out, arcname=out.name)
-    if pw and os.geteuid() == 0:
-        for p in [out, tar]:
-            try: os.chown(p, pw.pw_uid, pw.pw_gid)
+                if part.exists():
+                    raw = open(part, 'rb').read(2048)
+                    bcb = raw.replace(b'\0', b'|').decode('ascii', 'replace')
+                    fact('misc_path', str(part)); fact('misc_bcb', bcb[:160])
+                    write(out/'preflight/misc-bcb.txt', bcb)
+                    break
             except OSError: pass
-        for p in out.rglob('*'):
-            try: os.chown(p, pw.pw_uid, pw.pw_gid)
-            except OSError: pass
-    print(summary[0])
-    print(f'Bundle: {out}\nTarball: {tar}')
-    print('\n'.join('* '+n for n in notes))
-    return 0
+        # --- wakeup source analysis -----------------------------------
+        srcs = parse_wakeup_sources(ws_txt)
+        active = [s for s in srcs if s['active_now']]
+        top = sorted(srcs, key=lambda s: (s['total_time'], s['wakeup_count'], s['event_count']), reverse=True)[:12]
+        lines = ['name\tactive_now\tactive_count\tevent_count\twakeup_count\ttotal_ms\tmax_ms\tlast_change_ms']
+        for s in active + [x for x in top if not x['active_now']]:
+            lines.append(f"{s['name']}\t{s['active_now']}\t{s['active_count']}\t{s['event_count']}\t{s['wakeup_count']}\t{s['total_time']}\t{s['max_time']}\t{s['last_change']}")
+        write(out/'preflight/wakeup-analysis.txt', '\n'.join(lines)+'\n')
+        ch = charger_state()
+        write(out/'preflight/charger-state.txt', '\n'.join(f'{k}={v}' for k, v in ch.items())+'\n')
+        for k, v in ch.items(): fact('charger_'+k, v)
+        if wc_err == 'timeout':
+            notes.append('wakeup_count read BLOCKED (wakeup event in progress): with the charger online erhai qcom_battmgr keeps qcom-battmgr-charge active; system suspend will block/veto (custom charging driver). Use erhai-charge-suspend or unplug.')
+        elif active:
+            notes.append('currently ACTIVE wakeup sources: ' + ', '.join(f"{s['name']}({s['total_time']}ms)" for s in active[:6]))
+        else:
+            notes.append('no wakeup source is currently active (active_since != 0); wakeup_sources history is listed separately.')
+        qbc = next((s for s in srcs if s['name'] == 'qcom-battmgr-charge'), None)
+        if qbc:
+            notes.append(f"qcom-battmgr-charge: active_now={qbc['active_now']} active_count={qbc['active_count']} wakeup_count={qbc['wakeup_count']} total_time={qbc['total_time']}ms last_change={qbc['last_change']}ms (erhai's custom charging driver holds this awake for non-SDP/CDP chargers; it vetoes suspend while charging)")
+        if ch['online']:
+            notes.append(f"charger online={ch['online']} (usb={ch['usb_online']} ucsi={ch['ucsi_online']}, charge_behaviour={ch['charge_behaviour']}, status={ch['status']}): suspend while charging is vetoed by qcom_battmgr; erhai-charge-suspend can inhibit charge during sleep.")
+        if prev_end == 'clean-reboot':
+            notes.append('previous boot ended in a clean userspace REBOOT target (systemd-reboot.service/reboot.target), not a poweroff: this boot is NOT evidence of ABL auto-boot after poweroff. Check whether KDE "Shut Down" actually requested reboot (PowerDevil/logind; see previous-boot-shutdown.txt).')
+        elif prev_end == 'clean-poweroff':
+            notes.append('previous boot ended in a clean userspace POWEROFF target; if the tablet then powered on by itself with the charger, that is ABL/firmware charging boot (or an external wake), not boot.img/init_boot.')
+        elif prev_end == 'panic/watchdog':
+            notes.append('previous boot shows panic/watchdog evidence; inspect pstore and previous-boot journal (cmdline panic=15, erhai.watchdog=600).')
+        else:
+            notes.append(f'previous-boot end could not be classified ({prev_end}); on the next boot check journalctl -b -1 | grep -E "reboot.target|poweroff.target|systemd-reboot|systemd-poweroff|Kernel panic".')
+        # --- optional suspend test ------------------------------------
+        if a.test_suspend:
+            ch = charger_state()
+            blocked = (wc_err == 'timeout') or any(s['name'] == 'qcom-battmgr-charge' and s['active_now'] for s in srcs)
+            if ch['online'] and not a.allow_charge:
+                msg = ('SKIPPED: charger is online and erhai qcom_battmgr keeps qcom-battmgr-charge active '
+                       '(wakeup_count would block and suspend is vetoed by qcom_battmgr_prepare_sleep).\n'
+                       'Use: sudo erhai-charge-suspend run   (opt-in, inhibits charge during sleep; needs erhai-charge-suspend install)\n'
+                       'or unplug the charger and run this test again, or pass --allow-charge to try anyway (may hang/veto).\n')
+                write(out/'test-suspend.txt', msg)
+                fact('test_suspend_result', 'skipped-charger-online')
+                notes.append('suspend test skipped: charger online (custom qcom_battmgr veto); run erhai-charge-suspend or unplug.')
+            else:
+                _b, _ = run(['sh', '-c', "dmesg | grep -c 'PM: suspend entry'"], 5)
+                try: before = int(_b.strip() or '0')
+                except ValueError: before = 0
+                t0 = time.monotonic(); print(f'{PROG}: running systemctl suspend (wake the tablet as usual to continue)...')
+                try:
+                    r, o = run(['systemctl', 'suspend'], a.resume_timeout + 60)
+                except Exception as e:
+                    r, o = -1, str(e)
+                t_ret = time.monotonic() - t0
+                # systemctl may return before the sleep actually starts; wait for a PM entry.
+                t_wait0 = time.monotonic(); started = False; entry_at = None
+                while time.monotonic() - t_wait0 < 10:
+                    _c, _ = run(['sh', '-c', "dmesg | grep -c 'PM: suspend entry'"], 5)
+                    try: nowcnt = int(_c.strip() or '0')
+                    except ValueError: nowcnt = before
+                    if nowcnt > before:
+                        started = True; entry_at = time.monotonic() - t0; break
+                    time.sleep(0.25)
+                result = 'unknown'; elapsed = t_ret
+                if started:
+                    # wait for resume (process is frozen while suspended; after wake it continues)
+                    t_res = time.monotonic(); exited = False
+                    while time.monotonic() - t_res < a.resume_timeout:
+                        _x, _ = run(['sh', '-c', "dmesg | grep -c 'PM: suspend exit'"], 5)
+                        _e, _ = run(['sh', '-c', "dmesg | grep -c 'PM: suspend entry'"], 5)
+                        try: exits = int(_x.strip() or '0'); entries = int(_e.strip() or '0')
+                        except ValueError: exits = 0; entries = 0
+                        if exits >= entries and entries > before:
+                            exited = True; break
+                        time.sleep(0.5)
+                    elapsed = time.monotonic() - t0
+                    result = 'suspended-and-resumed' if exited else 'suspend-started-but-resume-timeout'
+                    if elapsed < 5:
+                        result = 'started-and-returned-quickly'
+                else:
+                    result = 'did-not-start' if r is not None else 'unknown'
+                write(out/'test-suspend.txt',
+                      f'$ systemctl suspend -> rc={r} returned_after={t_ret:.2f}s\n{o}\n'
+                      f'PM entries before={before}; started={started}; result={result}; wall_elapsed={elapsed:.2f}s\n')
+                fact('test_suspend_result', result); fact('test_suspend_elapsed_s', f'{elapsed:.2f}')
+                notes.append(f'suspend test result: {result} (systemctl returned after {t_ret:.2f}s; actual-suspend-start={started}; elapsed={elapsed:.2f}s). systemctl returning fast alone is NOT an immediate resume — look at PM entries/journal.')
+                cap('post/dmesg-full.txt', ['dmesg'], 20)
+                cap('post/dmesg-filtered.txt', ['sh', '-c', "dmesg | grep -iE 'PM:|suspend|resume|wakeup|charg|qcom-battmgr|usb|pmic|batt|glink|ucsi|typec|wlan|rtc|panic|watchdog|abort' | tail -160"], 20)
+                cap('post/journal-suspend.txt', ['journalctl', '-b', '-u', 'systemd-suspend', '-u', 'systemd-logind', '--no-pager'], 30)
+                wc2, _ = read_timeout(WAKEUP_COUNT, 2)
+                write(out/'post/wakeup-count.txt', wc2 if wc2 is not None else '(blocked/timeout)\n')
+                ws2, _ = read_timeout(WAKELOCKS, 3)
+                if ws2 is not None: write(out/'post/pm-sys_kernel_debug_wakeup_sources', ws2)
+                ss2, _ = read_timeout('/sys/kernel/debug/suspend_stats', 2)
+                if ss2 is not None: write(out/'post/pm-sys_kernel_debug_suspend_stats', ss2)
+                notes.append('boot.img is the Ubuntu erhai kernel for Debian (Android uses its own boot.img); init_boot is the boot ramdisk and does not run after boot. Suspend/wake is kernel/PM; power-off auto-boot is ABL charging boot or panic/watchdog.')
+        finish(aborted=False)
+        return 0
+    except KeyboardInterrupt:
+        fact('aborted', 'yes')
+        notes.append('interrupted by user; partial bundle saved (no traceback); rerun after closing/plugging as needed')
+        finish(aborted=True)
+        print(f'{PROG}: interrupted; partial bundle saved in {out}', file=sys.stderr)
+        return 130
 
 if __name__ == '__main__':
     sys.exit(main())

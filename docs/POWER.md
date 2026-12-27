@@ -95,3 +95,92 @@ Run it **twice**: once with the charger connected, once unplugged, each with
 
 Send the two `erhai-power-diag` tarballs (charger / no charger) and the Android
 power-off result; those pinpoint the source before any kernel/boot change.
+
+## 2026-12-27 second bundles — root cause of the charger/suspend interaction
+
+Bundles: `fesgsgffg/erhai-power-diag-20261227-094338` (D1, **unplugged**) and
+`-094412` (D2, **charger plugged**, interrupted). Findings:
+
+- **Why 1.1.3 hung on a plugged-in charger:** `/sys/power/wakeup_count` uses
+  `pm_get_wakeup_count(block=true)` and blocks while any wakeup event is in
+  progress. D2 hung exactly at that read (`/sys/power/wakeup_count`, before
+  `wakeup_sources`). With the charger plugged, erhai's **custom
+  `qcom_battmgr` charging driver** keeps the `qcom-battmgr-charge` wakeup
+  source active: `erhai_should_stay_awake()` (in
+  `drivers/power/supply/qcom_battmgr.c`) stays awake for every online,
+  non-SDP/CDP source, and `__pm_stay_awake(charge_ws)` keeps a wakeup event in
+  progress. D2 had `usb online=1`, `status=Charging`, 91 %, charge_behaviour
+  `auto` (thresholds 90/95). D1 (unplugged, `status=Discharging`) read
+  `wakeup_count=63` fine; `qcom-battmgr-charge` had `active_since=0`
+  (history: 1 activation, 126,716 ms total, last change at 3119.9 s uptime),
+  i.e. **not active** then. The 1.1.3 summary mis-parsed the columns and called
+  this history "active".
+- **Why suspend does not work while charging:** the same driver's
+  `qcom_battmgr_prepare_sleep()` returns `NOTIFY_BAD` when `charge_awake` is
+  set (`A live charger can veto`), and `systemd-sleep` can block reading
+  `wakeup_count` before it even reaches `/sys/power/state`. This is the
+  **custom erhai charging code**, not generic kernel/ABL, and not the boot set.
+  D1's manual suspend at 09:40 (unplugged) succeeded (28 s; `suspend_stats
+  success:1`); D1's 09:43 `--test-suspend` reported `elapsed=0.01s` only
+  because `systemctl` returned before the sleep started (no new PM entry,
+  `success` stayed 1) — 1.1.3's "immediate return → wakeup source" message was
+  misleading. D2 never reached `systemctl suspend`; it hung in the diag.
+- **Power-off auto-boot:** D1's previous boot (`journal-boots -1`,
+  08:48:26–08:50:51) ended in **`systemd-reboot.service` / `reboot.target`**,
+  then booted at 08:51:02. That is a **clean userspace reboot request**, not a
+  poweroff followed by ABL auto-boot, and there is no panic/watchdog/pstore
+  evidence (`pstore_files=none`). So the latest "auto-boot" was a reboot
+  target: check whether KDE's **Shut Down** actually requested reboot
+  (PowerDevil / `systemctl poweroff` vs `reboot`; `/etc/xdg/powermanagementprofilesrc`,
+  `~/.config/powerdevilrc`, logind) and what the KDE menu action was. A real
+  poweroff + auto-boot would show **`systemd-poweroff.service` /
+  `poweroff.target`** in `previous-boot-end.txt`, then ABL/charging boot is the
+  likely cause; `boot.img`/`init_boot` cannot power the tablet on from off.
+  `init_boot` is the Skyward boot ramdisk and does not run after boot;
+  Debian's `boot.img` is the Ubuntu kernel (suspend/wake can depend on the
+  kernel/PM, but not on power-on).
+
+### 1.1.4 changes
+
+- `erhai-power-diag` 1.1.4: reads `wakeup_sources` before `wakeup_count`;
+  every blocking read has a timeout (no more hang on charger); parses
+  wakeup_sources columns correctly (`active_now = active_since != 0`, history
+  shown separately, `qcom-battmgr-charge` explained); records
+  `charge_behaviour`/thresholds/`charge_contract`; `wakeup_count=BLOCKED` is
+  reported instead of hanging; `--test-suspend` **skips by default while a
+  charger is online** (says why; use unplug or `erhai-charge-suspend`, or
+  `--allow-charge`), detects actual suspend from PM dmesg entries rather than
+  `systemctl` exit time, and classifies `previous-boot-end.txt` as
+  `clean-reboot` / `clean-poweroff` / `panic/watchdog` / `unknown` (captures
+  2000 previous-boot lines + shutdown/logind/PowerDevil/user journal).
+  Ctrl-C finalises a partial bundle; `last` is optional; KDE/PowerDevil config
+  and previous-boot user journal are collected.
+- **Opt-in workaround `erhai-charge-suspend`:** installs
+  `/etc/systemd/system/systemd-suspend.service.d/10-erhai-charge.conf` whose
+  `ExecStartPre` hook writes `inhibit-charge` to
+  `qcom-battmgr-bat/charge_behaviour`, waits until `qcom-battmgr-charge` is
+  released (`wakeup_count` readable), lets `systemd-suspend` sleep, and
+  `ExecStopPost` restores `auto` after resume. This makes suspend work with
+  the charger at the cost of **pausing charging while asleep** (it resumes on
+  wake); if the driver does not release the wake source within 6 s the hook
+  restores charging and aborts suspend instead of hanging.
+  ```sh
+  sudo erhai-charge-suspend status
+  sudo erhai-charge-suspend install   # opt-in
+  sudo systemctl suspend              # or KDE/GNOME Suspend, or auto-suspend
+  sudo erhai-charge-suspend remove    # revert
+  ```
+  This is **not enabled by default** and needs on-device confirmation. It does
+  not change shutdown/power-off behaviour.
+- Longer-term kernel option: patch `qcom_battmgr.c` so a live charger does not
+  veto suspend / hold `charge_ws` continuously (or only hold it during
+  PPS/FFC); that needs rebuilding the Ubuntu boot kernel (`boot.img`) and boot
+  set validation and is not shipped in 1.1.4. Keep `boot.img`/`init_boot`
+  unchanged until the shutdown/reboot distinction is clear.
+
+## 2026-12-27 camera report (for completeness)
+
+User-confirmed: front-camera flicker is a **sensor unstable-exposure** effect
+that settles after a few seconds (not a software fix target for now); **Chrome
+camera works** (PipeWire flag / `erhai-chrome-camera`); **flashlight works via
+`erhai-torch-ctl`**. No camera changes in 1.1.4.

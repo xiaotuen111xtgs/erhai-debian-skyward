@@ -45,7 +45,7 @@ install -m 0755 "$SCRIPTS/erhai-bt-diag" "$ROOTFS/usr/sbin/erhai-bt-diag"
 install -m 0755 "$SCRIPTS/erhai-hw-diag" "$ROOTFS/usr/sbin/erhai-hw-diag"
 install -m 0755 "$SCRIPTS/erhai-compat-report" "$ROOTFS/usr/sbin/erhai-compat-report"
 for extra in erhai-camera-diag erhai-flashlight-diag erhai-media-diag erhai-media-av1 erhai-torch-state \
-	erhai-permission-fix erhai-system-audit erhai-power-diag; do
+	erhai-permission-fix erhai-system-audit erhai-power-diag erhai-charge-suspend; do
 	[ -f "$SCRIPTS/$extra" ] && install -m 0755 "$SCRIPTS/$extra" "$ROOTFS/usr/sbin/$extra"
 done
 # user-facing helpers (default user PATH has /usr/bin, not /usr/sbin)
