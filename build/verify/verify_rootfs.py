@@ -180,6 +180,11 @@ check('compatibility matrix installed (40 features)', len(_compat.get('features'
 check('first-boot helpers installed', all(exists(p) for p in ['usr/local/sbin/erhai-import-sensors-from-persist','usr/local/sbin/erhai-growroot','etc/systemd/system/erhai-growroot.service','etc/systemd/system/erhai-sensors-import-persist.service','etc/systemd/system/multi-user.target.wants/erhai-growroot.service','etc/systemd/system/sysinit.target.wants/erhai-sensors-import-persist.service']))
 check('Switch to Android desktop entry', exists('usr/share/applications/erhai-switch-to-android.desktop'))
 # --- 1.1.1 media / camera / Skyward features ---
+def _st(rel):
+    st=os.stat(R/rel)
+    return (st.st_uid, st.st_gid, st.st_mode & 0o7777)
+def _mode(rel):
+    return os.stat(R/rel).st_mode & 0o7777
 check('1.1.1 scripts: camera/flashlight/media/AV1 toggle', all(exists('usr/sbin/'+p) for p in ['erhai-camera-diag','erhai-flashlight-diag','erhai-media-diag','erhai-media-av1','erhai-torch-state']))
 _av1 = R/'usr/share/erhai-media/qcom-iris-av1.ko'; _stock = R/'usr/share/erhai-media/qcom-iris-stock.ko'; _live = R/'usr/lib/modules'/rel/'kernel/drivers/media/platform/qcom/iris/qcom-iris.ko'
 import hashlib as _hl
@@ -194,6 +199,11 @@ check('1.1.2 video env + mpv config', 'LIBVA_DRIVER_NAME=qcom' in read('etc/envi
 check('1.1.2 media diag fixes (lowercase cards, explicit VA env, mpv)', 'lcard=' in read('usr/sbin/erhai-media-diag') and 'LIBVA_DRIVER_NAME' in read('usr/sbin/erhai-media-diag') and 'mpv_hwdec' in read('usr/sbin/erhai-media-diag'))
 check('1.1.2 camera diag quick/test-focus + FocusCamera logging/settle', '--quick' in read('usr/sbin/erhai-camera-diag') and '--test-focus' in read('usr/sbin/erhai-camera-diag') and 'SETTLE_FRAMES' in read('usr/libexec/erhai-focus-camera') and 'coarse best=' in read('usr/libexec/erhai-focus-camera'))
 check('1.1.2 Skyward rw state-clear / exit 6', 'METADATA_MOUNT_OPTS=rw' in read('usr/sbin/skyward-to-android') and 'STATE_PATCH_FAILED' in read('usr/sbin/skyward-to-android') and 'allow-stale-state' in read('usr/sbin/skyward-to-android') and 'mount -o remount,rw /metadata' in read('usr/sbin/skyward-switch-common.sh'))
+# --- 1.1.3 field-analysis / permission tooling ---
+check('1.1.3 clean /etc ownership + critical setuid', _st('etc')[0] == 0 and _st('etc')[1] == 0 and _mode('usr/bin/sudo') == 0o4755 and _mode('usr/bin/passwd') == 0o4755 and _mode('usr/bin/su') == 0o4755 and _mode('usr/lib/dbus-1.0/dbus-daemon-launch-helper') == 0o4754 and _st('usr/lib/dbus-1.0/dbus-daemon-launch-helper')[1] == 988)
+check('1.1.3 permission manifest + fix/audit/power/torch/chrome tools', exists('usr/share/erhai-permissions/rootfs-manifest.tsv.gz') and all(exists('usr/'+p) for p in ['sbin/erhai-permission-fix','sbin/erhai-system-audit','sbin/erhai-power-diag','bin/erhai-torch-ctl','bin/erhai-chrome-camera']))
+check('1.1.3 camera holder/desktop detection + FocusCamera manual slider', 'camera_busy' in read('usr/sbin/erhai-camera-diag') and 'gnome_shell_running' in read('usr/sbin/erhai-camera-diag') and 'manual focus_absolute' in read('usr/libexec/erhai-focus-camera') and 'slider_changed' in read('usr/libexec/erhai-focus-camera'))
+check('1.1.3 Chromium PipeWire camera config', 'WebRtcPipeWireCamera' in read('etc/chromium.d/erhai-pipewire-camera'))
 check('enabled GDM/NetworkManager/Bluetooth/SSH/tuned/tuned-ppd/upower', all(os.path.lexists(R/'etc/systemd/system'/w) for w in [
     'display-manager.service', 'multi-user.target.wants/NetworkManager.service', 'bluetooth.target.wants/bluetooth.service',
     'multi-user.target.wants/ssh.service', 'multi-user.target.wants/tuned.service',

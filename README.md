@@ -11,6 +11,18 @@ suites only — **no backports and no package-version pins** — so it can
 `apt full-upgrade` to Debian 14 stable, sid and later releases. Debian 13
 (trixie) backports and version-specific workarounds are in [OBSOLETE/](OBSOLETE/).
 
+> **Status (2026-12-27, 1.1.3):** Camera bundles show the remaining camera
+> issues are mostly layer/usage: libcamera is **single-owner** (second camera
+> app gets `Device or resource busy`; `cam -l` sees 0 while another app holds
+> it), Chrome needs the **PipeWire camera flag** (`erhai-chrome-camera`), the
+> CN3927 focus motor **works** (manual slider + `--test-focus` added), the
+> GNOME torch UI is unavailable under **KDE Plasma** (`erhai-torch-ctl`
+> added), and the 1.1.2 field system carried **trixie/backports leftovers**
+> (`libcamera0.7`, `gstreamer1.0-vaapi`) not in the clean image. 1.1.3 adds
+> permission audit/repair (`erhai-permission-fix` + manifest),
+> `erhai-system-audit`, `erhai-power-diag` and `docs/PERMISSIONS.md` /
+> `docs/POWER.md`. Also:
+>
 > **Status (2026-12-25, 1.1.2):** The tester reports the patched hardware (GPU,
 > Bluetooth, display, sensors import, etc.) works and **browser video
 > acceleration works**; **the Pogo keyboard and the touch pen remain
@@ -24,6 +36,10 @@ suites only — **no backports and no package-version pins** — so it can
 
 ## Releases
 
+- **1.1.3** — field analysis + tooling: camera single-owner/Chrome flag/FocusCamera
+  manual slider/torch CLI; permission manifest + `erhai-permission-fix`;
+  `erhai-system-audit` (legacy packages/desktop); `erhai-power-diag` (charger
+  wake/shutdown analysis); 1.1.2→1.1.3 update pack.
 - **1.1.2** — field fixes: `erhai-media-diag` + `LIBVA_DRIVER_NAME=qcom` +
   `/etc/mpv/mpv.conf` (mpv hardware decode), Skyward rw state-clear/exit-6
   (stale recovery fix), camera receiver `--quick`/`--test-focus` + FocusCamera
@@ -56,6 +72,7 @@ The 8 GB rootfs image is inside the zip and not uploaded separately.
 | 1.0.0 (Debian 13) | `erhai-update-pack-1.0.0-to-1.1.0.tar.gz` | updates scripts only by default; opt-in `--dist-upgrade-forky --yes` converts trixie→forky in place (backup, 20–40 min, ≥6 GiB free; fresh 1.1.x install is safer) |
 | 1.1.0 (forky) | `erhai-update-pack-1.1.0-to-1.1.1.tar.gz` | adds 1.1.1 scripts/overlay (media, camera/flashlight logs, Skyward auto-detect) without changing the forky base |
 | 1.1.1 (forky) | `erhai-update-pack-1.1.1-to-1.1.2.tar.gz` | 1.1.2 field fixes: media-diag/mpv env+config, Skyward rw state-clear/exit 6, camera `--quick`/`--test-focus` + FocusCamera logging/settle; base unchanged |
+| 1.1.2 (forky) | `erhai-update-pack-1.1.2-to-1.1.3.tar.gz` | 1.1.3: permission manifest/audit/repair, system audit (legacy packages/Plasma/torch), power diag, camera holders/desktop detection, FocusCamera manual slider, `erhai-torch-ctl`, `erhai-chrome-camera`; base unchanged |
 
 Details: [docs/UPDATE-PACKS.md](docs/UPDATE-PACKS.md).
 
@@ -82,7 +99,9 @@ Details: [docs/UPDATE-PACKS.md](docs/UPDATE-PACKS.md).
 | [docs/MEDIA.md](docs/MEDIA.md) | Adreno 830 codec matrix (AV1/HEVC/H.264/VP8/VP9 de/en), qcom-va-driver, AV1 kernel patches, software fallbacks |
 | [docs/CAMERA.md](docs/CAMERA.md) | Why GNOME Snapshot failed, log receivers for rear/front/flashlight |
 | [docs/SKYWARD-IMAGES.md](docs/SKYWARD-IMAGES.md) | Skyward saved-store auto-detection and automatic Android image restore |
-| [docs/UPDATE-PACKS.md](docs/UPDATE-PACKS.md) | 1.0.0→1.1.0 and 1.1.0→1.1.1 update packs |
+| [docs/UPDATE-PACKS.md](docs/UPDATE-PACKS.md) | 1.0.0→1.1.0, 1.1.0→1.1.1, 1.1.1→1.1.2 and 1.1.2→1.1.3 update packs |
+| [docs/PERMISSIONS.md](docs/PERMISSIONS.md) | Clean rootfs ownership, `/etc` repair, setuid, legacy-package/Plasma audit |
+| [docs/POWER.md](docs/POWER.md) | Charger-connected suspend/wake and power-off auto-boot analysis and `erhai-power-diag` |
 | [docs/RECOVERY.md](docs/RECOVERY.md) | `/skyward/map is missing`, raw init_boot, fastboot restore |
 | [docs/CUSTOM-ANDROID.md](docs/CUSTOM-ANDROID.md) | Preserving a custom Android kernel / boot set |
 | [OBSOLETE/README.md](OBSOLETE/README.md) | Debian 13 backports and version-specific workarounds (not used by 1.1.x) |

@@ -1,0 +1,220 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-2.0-only
+"""Audit or restore rootfs ownership/permissions from the clean-image manifest.
+
+  erhai-permission-fix                 # audit only (no changes)
+  erhai-permission-fix --apply         # restore ownership/modes (root)
+  erhai-permission-fix --check         # audit, exit 1 if anomalies remain
+  erhai-permission-fix --root DIR ...  # offline rootfs / tests
+
+The manifest (/usr/share/erhai-permissions/rootfs-manifest.tsv.gz) lists
+mode, uid, gid and path for every /etc path, every non-root/setuid/setgid
+path in the system trees, and the top-level directories of the clean rootfs.
+Unknown paths under /etc or /usr that are owned by a non-root user are put
+back to root:root (known special groups such as shadow/ssl-cert/polkitd are
+left to the manifest; mode is preserved, including setuid bits).
+User homes and /var user data are never touched recursively.
+
+1.1.3: a clean 1.1.2 rootfs has /etc root:root; this repairs accidental
+`chown -R erhai:erhai` changes without a destructive recursive chown of /usr.
+"""
+from __future__ import annotations
+import argparse, gzip, os, stat, sys
+from pathlib import Path
+
+DEFAULT_MANIFEST = '/usr/share/erhai-permissions/rootfs-manifest.tsv.gz'
+SKIP_MODE = {
+    '/etc/machine-id', '/etc/resolv.conf', '/etc/hostname', '/etc/hosts',
+    '/etc/ssh/ssh_host_rsa_key', '/etc/ssh/ssh_host_ecdsa_key',
+    '/etc/ssh/ssh_host_ed25519_key', '/etc/ssh/ssh_host_rsa_key.pub',
+    '/etc/ssh/ssh_host_ecdsa_key.pub', '/etc/ssh/ssh_host_ed25519_key.pub',
+}
+# prefixes exempt from the unknown-/etc and unknown-/usr chown rules
+EXEMPT_ETC = (
+    '/etc/shadow', '/etc/gshadow', '/etc/ssl/private', '/etc/credstore',
+    '/etc/polkit-1/rules.d', '/etc/sudoers', '/etc/sudoers.d',
+    '/etc/cups/ssl', '/etc/ufw', '/etc/credstore.encrypted',
+)
+ETC_WALK_ROOTS = ('etc',)
+SYS_WALK_ROOTS = ('usr', 'bin', 'sbin', 'lib', 'lib64', 'opt', 'srv', 'boot')
+TOP_ROOTS = ('var', 'home', 'root', 'tmp', 'run', 'dev', 'proc', 'sys')
+
+def read_manifest(path: Path):
+    entries = {}
+    with gzip.open(path, 'rt') as f:
+        for line in f:
+            line = line.rstrip('\n')
+            if not line or line.startswith('#'):
+                continue
+            parts = line.split('\t')
+            if len(parts) != 4:
+                continue
+            mode, uid, gid, p = parts
+            entries[p] = (int(mode, 8), int(uid), int(gid))
+    return entries
+
+def in_exempt(p, prefixes):
+    return any(p == x or p.startswith(x + '/') for x in prefixes)
+
+def walk(root: Path, sub: str):
+    base = root / sub
+    if not base.exists() or base.is_symlink():
+        return
+    for dirpath, dirnames, filenames in os.walk(base, followlinks=False):
+        for name in dirnames + filenames:
+            full = Path(dirpath) / name
+            yield '/' + str(full.relative_to(root))
+
+def main():
+    ap = argparse.ArgumentParser(description='Audit/restore erhai rootfs ownership and modes')
+    ap.add_argument('--root', default='/', help='rootfs root (default /)')
+    ap.add_argument('--manifest', default=None, help='manifest path (default ROOT' + DEFAULT_MANIFEST + ')')
+    ap.add_argument('--apply', action='store_true', help='make changes (default: audit only)')
+    ap.add_argument('--check', action='store_true', help='audit and exit 1 if anomalies are found')
+    ap.add_argument('--quiet', action='store_true')
+    a = ap.parse_args()
+    root = Path(a.root).resolve()
+    if not root.is_dir():
+        sys.exit(f'erhai-permission-fix: no such root: {root}')
+    manifest = Path(a.manifest) if a.manifest else root / DEFAULT_MANIFEST.lstrip('/')
+    if not manifest.is_file():
+        sys.exit(f'erhai-permission-fix: manifest not found: {manifest}')
+    if a.apply and os.geteuid() != 0 and str(root) == '/':
+        sys.exit('erhai-permission-fix: --apply needs root (sudo)')
+    entries = read_manifest(manifest)
+    known = set(entries)
+    if not a.quiet:
+        print(f'erhai-permission-fix: root={root} manifest={manifest} entries={len(entries)} mode={"apply" if a.apply else "audit"}')
+    fixes = []
+    def want(p, mode, uid, gid, why):
+        full = root / p.lstrip('/')
+        try:
+            st = full.lstat()
+        except FileNotFoundError:
+            return
+        if stat.S_ISLNK(st.st_mode):
+            if st.st_uid != uid or st.st_gid != gid:
+                fixes.append((p, mode, uid, gid, why, True))
+            return
+        mode_bad = (stat.S_IMODE(st.st_mode) != mode) and p not in SKIP_MODE
+        own_bad = st.st_uid != uid or st.st_gid != gid
+        if mode_bad or own_bad:
+            fixes.append((p, mode, uid, gid, why, mode_bad))
+    for p, (mode, uid, gid) in entries.items():
+        want(p, mode, uid, gid, 'manifest')
+    # unknown files under /etc: root:root (unless exempt); preserve mode
+    for p in walk(root, 'etc'):
+        if p in known or in_exempt(p, EXEMPT_ETC):
+            continue
+        full = root / p.lstrip('/')
+        try: st = full.lstat()
+        except OSError: continue
+        if st.st_uid != 0 or st.st_gid != 0:
+            fixes.append((p, stat.S_IMODE(st.st_mode), 0, 0, 'etc-unknown', False))
+    # unknown files/dirs under system trees: root:root; preserve mode/setuid
+    for sub in SYS_WALK_ROOTS:
+        for p in walk(root, sub):
+            if p in known:
+                continue
+            full = root / p.lstrip('/')
+            try: st = full.lstat()
+            except OSError: continue
+            if st.st_uid != 0 or st.st_gid != 0:
+                fixes.append((p, stat.S_IMODE(st.st_mode), 0, 0, 'sys-unknown', stat.S_ISLNK(st.st_mode) is False and bool(st.st_mode & 0o7000)))
+    # top dirs
+    for p in ('', 'etc', 'usr', 'var', 'home', 'root', 'tmp', 'var/tmp', 'run', 'dev', 'proc', 'sys'):
+        full = root / p if p else root
+        try: st = full.lstat()
+        except FileNotFoundError: continue
+        exp = entries.get('/' + p if p else '/')
+        if exp:
+            want('/' + p if p else '/', *exp, 'top')
+    # de-duplicate by path (first = manifest/top priority)
+    seen = {}
+    for f in fixes:
+        seen.setdefault(f[0], f)
+    fixes = list(seen.values())
+    # classify for audit
+    bad_top = [f for f in fixes if f[4] in ('manifest', 'top')]
+    bad_unknown = [f for f in fixes if f[4] in ('etc-unknown', 'sys-unknown')]
+    for label, items in [('manifest/top-level', bad_top), ('unlisted non-root', bad_unknown)]:
+        if items and not a.quiet:
+            print(f'--- {label}: {len(items)} ---')
+            for p, mode, uid, gid, why, setuid in items[:60]:
+                print(f'  {p}: expected {mode:04o} {uid}:{gid} ({why})')
+            if len(items) > 60:
+                print(f'  ... {len(items)-60} more')
+    # critical setuid targets
+    crit = []
+    for p in ('usr/bin/sudo', 'usr/bin/su', 'usr/bin/passwd', 'usr/bin/pkexec',
+              'usr/lib/dbus-1.0/dbus-daemon-launch-helper', 'usr/lib/openssh/ssh-keysign',
+              'usr/lib/polkit-1/polkit-agent-helper-1', 'usr/bin/fusermount3',
+              'usr/bin/mount', 'usr/bin/umount', 'usr/bin/newgrp', 'usr/bin/chsh',
+              'usr/bin/chfn', 'usr/bin/gpasswd', 'usr/bin/chage', 'usr/bin/expiry',
+              'usr/lib/chromium/chrome-sandbox', 'opt/google/chrome/chrome-sandbox'):
+        full = root / p
+        if not full.exists() or full.is_symlink():
+            continue
+        st = full.stat()
+        exp = entries.get('/' + p)
+        if exp:
+            ok = (st.st_uid == exp[1] and st.st_gid == exp[2]
+                  and stat.S_IMODE(st.st_mode) == exp[0])
+        else:
+            ok = st.st_uid == 0 and bool(st.st_mode & 0o6000)
+        crit.append((p, stat.S_IMODE(st.st_mode), st.st_uid, st.st_gid, ok))
+    bad_crit = [c for c in crit if not c[4]]
+    if bad_crit and not a.quiet:
+        print(f'--- critical setuid missing/wrong: {len(bad_crit)} ---')
+        for p, m, u, g, ok in bad_crit:
+            print(f'  {p}: {m:04o} {u}:{g}')
+    anomalies = len(fixes) + len(bad_crit)
+    if not a.quiet:
+        print(f'anomalies: {len(fixes)} path ownership/mode + {len(bad_crit)} critical setuid')
+    if not a.apply:
+        if a.check and anomalies:
+            sys.exit(1)
+        return
+    fixed = 0
+    for p, mode, uid, gid, why, setuid in fixes:
+        full = root / p.lstrip('/')
+        try:
+            st = full.lstat()
+            if stat.S_ISLNK(st.st_mode):
+                os.chown(full, uid, gid, follow_symlinks=False)
+            else:
+                old_mode = stat.S_IMODE(st.st_mode)
+                os.chown(full, uid, gid)
+                if p not in SKIP_MODE:
+                    os.chmod(full, mode)
+                elif old_mode & 0o7000 and not (mode & 0o7000):
+                    os.chmod(full, old_mode)
+            fixed += 1
+        except OSError as e:
+            print(f'  WARN {p}: {e}', file=sys.stderr)
+    # restore critical setuid modes from manifest if present
+    for p, m, u, g, ok in bad_crit:
+        exp = entries.get('/' + p)
+        if not exp:
+            continue
+        try:
+            os.chown(root / p, exp[1], exp[2])
+            os.chmod(root / p, exp[0])
+            fixed += 1
+        except OSError as e:
+            print(f'  WARN {p}: {e}', file=sys.stderr)
+    print(f'erhai-permission-fix: applied {fixed} change(s)')
+    # re-audit quick summary
+    remaining = 0
+    for p, (mode, uid, gid) in entries.items():
+        full = root / p.lstrip('/')
+        try: st = full.lstat()
+        except FileNotFoundError: continue
+        if st.st_uid != uid or st.st_gid != gid or (not stat.S_ISLNK(st.st_mode) and p not in SKIP_MODE and stat.S_IMODE(st.st_mode) != mode):
+            remaining += 1
+    print(f'erhai-permission-fix: manifest mismatches remaining: {remaining}')
+    if a.check and remaining:
+        sys.exit(1)
+
+if __name__ == '__main__':
+    main()

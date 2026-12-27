@@ -24,7 +24,7 @@
 set -u
 
 PROG=erhai-camera-diag
-VERSION=1.1.2
+VERSION=1.1.3
 SAFE_PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 PATH="$SAFE_PATH"
 
@@ -74,7 +74,10 @@ writing its output bundle and starting the optional test app.
   --test-focus          In the rear phase, exercise the CN3927 VCM through the
                         cn3927 focus V4L2 subdev (get/set 0..1023, restore) and
                         log the controls; run with --launch focus so the lens
-                        is powered while testing.
+                        is powered while testing. Close other camera apps and
+                        run `--target rear --launch focus --test-focus` when
+                        the rear camera does not focus; FocusCamera also has a
+                        manual focus slider for comparison.
   --output DIR          Bundle directory (default: the session user's home,
                         $HOME/erhai-camera-diag-<ts>; /home/erhai for erhai).
   --user USER           Desktop user whose session is captured (default:
@@ -85,8 +88,12 @@ writing its output bundle and starting the optional test app.
                                    RUST_LOG=debug) for rear and front
                           focus    Rear Focus Camera (rear phase only)
                           front    headless `cam` capture of the front sensor
-                                   (front phase only)
+                                   (front phase only; needs cam -l to succeed)
                         Launched apps are terminated when the window ends.
+                        Only ONE camera application can hold the sensor at a
+                        time (libcamera/camss is single-owner): close Snapshot,
+                        FocusCamera, Chrome and any other camera app before
+                        starting a phase or running cam -l.
   --extra-log FILE      Copy a user-supplied log (e.g. a manual Snapshot
                         terminal log) into the bundle.  May be repeated; the
                         file may be created during the run.
@@ -609,6 +616,48 @@ done
 	append_fact "cam_rear_id" "${CAM_REAR_ID:-unknown}"
 	append_fact "cam_front_id" "${CAM_FRONT_ID:-unknown}"
 
+	# Camera holders and single-owner warning: cam -l fails with "Device or
+	# resource busy" when Snapshot/FocusCamera/Chrome already holds the sensor.
+	cap_root_sh "$C/holders.txt" 12 '
+for p in /proc/[0-9]*; do
+  comm=$(cat "$p/comm" 2>/dev/null) || continue
+  for f in "$p"/fd/*; do
+    t=$(readlink "$f" 2>/dev/null) || continue
+    case "$t" in
+      /dev/media*|/dev/video*|/dev/v4l-subdev*) echo "$comm pid=${p##*/} fd=$t"; break ;;
+    esac
+  done
+done
+'
+	CAM_BUSY=no
+	grep -q 'Device or resource busy' "$C/cam-list.txt" && CAM_BUSY=yes
+	append_fact "camera_busy" "$CAM_BUSY"
+	CAM_HOLDERS=$(grep -cE 'fd=/dev/(media|video|v4l-subdev)' "$C/holders.txt" 2>/dev/null || true)
+	append_fact "camera_holders" "${CAM_HOLDERS:-0}"
+	if [ "$CAM_BUSY" = yes ]; then
+		warn "camera is busy (cam -l saw 'Device or resource busy'); close Snapshot/FocusCamera/Chrome before starting; holders: $C/holders.txt"
+	fi
+	# Active desktop: the erhai-torch GNOME extension only exists under GNOME
+	# Shell; a KDE Plasma/Hyprland session can still test the torch with
+	# erhai-torch-ctl (headless, logind/sysfs).
+	CAM_DESKTOP=$(for sid in $(loginctl list-sessions --no-legend 2>/dev/null | awk '{print $1}'); do
+		[ "$(loginctl show-session "$sid" -p Active --value 2>/dev/null)" = yes ] || continue
+		[ "$(loginctl show-session "$sid" -p Name --value 2>/dev/null)" = "$RUN_USER" ] || continue
+		loginctl show-session "$sid" -p Desktop --value 2>/dev/null
+	done | head -1)
+	append_fact "desktop_session" "${CAM_DESKTOP:-unknown}"
+	if ps -eo comm= 2>/dev/null | grep -qx gnome-shell; then
+		append_fact "gnome_shell_running" yes
+	else
+		append_fact "gnome_shell_running" no
+		warn "GNOME Shell is not running (desktop=${CAM_DESKTOP:-unknown}); erhai-torch GNOME extension is unavailable; use 'sudo erhai-torch-ctl on|off' instead"
+	fi
+	if ps -eo comm= 2>/dev/null | grep -qE '^(plasmashell|kwin_wayland|hyprland|sway)$'; then
+		append_fact "other_desktop_running" yes
+	else
+		append_fact "other_desktop_running" no
+	fi
+
 	# libcamera / IPA layout
 	cap_root_sh "$C/libcamera-stack.txt" 20 '
 echo "=== libcamera shared libraries ==="
@@ -1018,7 +1067,7 @@ launch_front_cam() {
 		CAM_FRONT_INDEX=$(printf '%s\n' "$front_line" | sed -n 's/^\([0-9][0-9]*\):.*/\1/p' | head -1)
 	fi
 	if [ -z "$CAM_FRONT_INDEX" ]; then
-		warn "front camera index not found in cam -l output; run the front capture manually (cam -l; cam -c <front-index> -C 10 -F ...)"
+		warn "front camera index not found in cam -l output (camera busy? close Snapshot/FocusCamera/Chrome); run cam -l after closing camera apps, or capture manually (cam -l; cam -c <front-index> -C 10 -F ...)"
 		return 0
 	fi
 	start_launched "$ldir/front-cam.pid" "$ldir/app-front-cam.log" env LIBCAMERA_LOG_LEVELS=*:DEBUG GST_DEBUG_NO_COLOR=1 GST_DEBUG=2 cam -c "$CAM_FRONT_INDEX" -C 10 -F "$ldir/front-capture-#.ppm"
@@ -1436,6 +1485,14 @@ write_summary() {
 		cat "$FACTS" 2>/dev/null || true
 		echo
 		echo "=== automatic observations (heuristic; read with the excerpts below) ==="
+	if [ "$(fact camera_busy)" = yes ]; then
+		echo "* camera was BUSY during preflight (cam -l: Device or resource busy; holders in preflight/camera/holders.txt)."
+		echo "  libcamera/camss allows one camera application at a time: close Snapshot/FocusCamera/Chrome, then rerun."
+	fi
+	if [ "$(fact gnome_shell_running)" = no ]; then
+		echo "* GNOME Shell is not running (desktop=$(fact desktop_session)); erhai-torch GNOME extension is unavailable."
+		echo "  Test the torch headlessly with: sudo erhai-torch-ctl on 200; sudo erhai-torch-ctl off"
+	fi
 		if [ "$TARGET" != flashlight ]; then
 		camc=$(fact cam_list_count); camc=${camc:-0}
 		ipa07=$(fact ipa_file_ipa_soft_simple); ipa08=$(fact ipa_file_ipa_softisp)
