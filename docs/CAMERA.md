@@ -263,3 +263,14 @@ sudo erhai-torch-ctl on 200; sudo erhai-torch-ctl off
 # 5. Chrome camera (close other camera apps first):
 erhai-chrome-camera
 ```
+
+
+## 2026-12-27 user confirmation (1.1.4)
+
+- Front-camera flicker is a **sensor unstable-exposure** effect: exposure
+  settles back to normal after a few seconds. No software/register workaround
+  is attempted; noted as a front-sensor limitation.
+- **Chrome camera works** with the PipeWire camera feature /
+  `erhai-chrome-camera`; **flashlight works via `erhai-torch-ctl`**.
+- Rear-focus and permission/power topics continue in `docs/POWER.md`,
+  `docs/PERMISSIONS.md`; no camera changes in 1.1.4.

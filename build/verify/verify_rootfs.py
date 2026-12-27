@@ -204,6 +204,8 @@ check('1.1.3 clean /etc ownership + critical setuid', _st('etc')[0] == 0 and _st
 check('1.1.3 permission manifest + fix/audit/power/torch/chrome tools', exists('usr/share/erhai-permissions/rootfs-manifest.tsv.gz') and all(exists('usr/'+p) for p in ['sbin/erhai-permission-fix','sbin/erhai-system-audit','sbin/erhai-power-diag','bin/erhai-torch-ctl','bin/erhai-chrome-camera']))
 check('1.1.3 camera holder/desktop detection + FocusCamera manual slider', 'camera_busy' in read('usr/sbin/erhai-camera-diag') and 'gnome_shell_running' in read('usr/sbin/erhai-camera-diag') and 'manual focus_absolute' in read('usr/libexec/erhai-focus-camera') and 'slider_changed' in read('usr/libexec/erhai-focus-camera'))
 check('1.1.3 Chromium PipeWire camera config', 'WebRtcPipeWireCamera' in read('etc/chromium.d/erhai-pipewire-camera'))
+check('1.1.4 power diag nonblocking + wakeup parsing + previous-boot end', 'parse_wakeup_sources' in read('usr/sbin/erhai-power-diag') and 'BLOCKED' in read('usr/sbin/erhai-power-diag') and 'previous_boot_end' in read('usr/sbin/erhai-power-diag') and 'clean-reboot' in read('usr/sbin/erhai-power-diag'))
+check('1.1.4 charge-suspend workaround + sleep hook', exists('usr/sbin/erhai-charge-suspend') and exists('usr/libexec/erhai-charge-sleep-hook') and 'inhibit-charge' in read('usr/libexec/erhai-charge-sleep-hook') and 'ExecStartPre' in read('usr/sbin/erhai-charge-suspend'))
 check('enabled GDM/NetworkManager/Bluetooth/SSH/tuned/tuned-ppd/upower', all(os.path.lexists(R/'etc/systemd/system'/w) for w in [
     'display-manager.service', 'multi-user.target.wants/NetworkManager.service', 'bluetooth.target.wants/bluetooth.service',
     'multi-user.target.wants/ssh.service', 'multi-user.target.wants/tuned.service',

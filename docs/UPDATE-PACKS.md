@@ -9,6 +9,7 @@ They are **not** full rootfs images; the release zip is the clean install path.
 | `erhai-update-pack-1.1.0-to-1.1.1.tar.gz` | 1.1.0 (forky) | 1.1.1 (forky) | scripts + forky overlay | `--scripts-only`, `--dry-run`, `--root DIR` |
 | `erhai-update-pack-1.1.1-to-1.1.2.tar.gz` | 1.1.1 (forky) | 1.1.2 (forky) | scripts + forky overlay (env/mpv/focus/media/skyward) | `--scripts-only`, `--dry-run`, `--root DIR` |
 | `erhai-update-pack-1.1.2-to-1.1.3.tar.gz` | 1.1.2 (forky) | 1.1.3 (forky) | scripts + overlay + permission manifest (`/usr/bin` helpers, camera/FocusCamera, power/permission tools) | `--scripts-only`, `--dry-run`, `--root DIR` |
+| `erhai-update-pack-1.1.3-to-1.1.4.tar.gz` | 1.1.3 (forky) | 1.1.4 (forky) | scripts + overlay (power diag, charge-suspend hook, docs) | `--scripts-only`, `--dry-run`, `--root DIR` |
 
 ## 1.0.0 → 1.1.0
 
@@ -101,6 +102,25 @@ sudo erhai-permission-fix --audit # then --apply if /etc etc. were chowned
   `erhai-system-audit`; purge camera/media leftovers; `erhai-permission-fix
   --apply`; see `docs/PERMISSIONS.md`, `docs/CAMERA.md`, `docs/POWER.md`.
 - 1.0.0 users: 1.1.0 → 1.1.1 → 1.1.2 → 1.1.3 packs in order, or fresh 1.1.3.
+
+## 1.1.3 → 1.1.4
+
+```sh
+tar -xzf erhai-update-pack-1.1.3-to-1.1.4.tar.gz
+cd erhai-update-pack-1.1.3-to-1.1.4
+sudo ./install.sh
+sudo reboot
+sudo erhai-power-diag                    # safe with charger; no hang
+sudo erhai-charge-suspend status         # opt-in hook state
+sudo erhai-charge-suspend install        # enable charger suspend workaround (pauses charging during sleep)
+```
+
+- Fixes 1.1.3 power-diag hang (wakeup_count block while charger active),
+  wakeup_sources parsing/active classification, `--test-suspend` charger skip
+  and actual-suspend detection, previous-boot end classification, Ctrl-C
+  partial save; adds opt-in `erhai-charge-suspend` (hook in `/usr/libexec`).
+- No kernel/boot/rootfs package change; shutdown auto-boot is diagnosed (D1
+  previous boot was a clean `reboot.target`), not “fixed” by a boot edit.
 
 ## Verification
 

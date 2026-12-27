@@ -1,0 +1,62 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# systemd-suspend.service hook (opt-in, installed by erhai-charge-suspend):
+# erhai's custom qcom_battmgr charging driver keeps the qcom-battmgr-charge
+# wakeup source active and vetoes suspend while a non-SDP/CDP charger is
+# online. Temporarily inhibit charging before systemd-sleep reads
+# /sys/power/wakeup_count, so suspend is admitted; restore charging on resume.
+#
+# Called as: erhai-charge-sleep-hook pre|post
+set -u
+BAT=/sys/class/power_supply/qcom-battmgr-bat
+USB=/sys/class/power_supply/qcom-battmgr-usb
+STATE=/run/erhai-charge-suspend.state
+LOG_TAG=erhai-charge-sleep-hook
+
+log() { echo "$LOG_TAG: $*" >&2; }
+
+case "${1:-}" in
+pre)
+	[ -r "$BAT/charge_behaviour" ] || exit 0
+	online=$(cat "$USB/online" 2>/dev/null || echo 0)
+	[ "$online" = 1 ] || exit 0
+	cur=$(cat "$BAT/charge_behaviour" 2>/dev/null || echo auto)
+	[ "$cur" = auto ] || { log "charge_behaviour already '$cur'; nothing to do"; exit 0; }
+	mkdir -p /run 2>/dev/null || true
+	printf '%s\n' "$cur" > "$STATE" 2>/dev/null || { log "cannot write $STATE"; exit 1; }
+	if ! printf 'inhibit-charge\n' > "$BAT/charge_behaviour" 2>/dev/null; then
+		rm -f "$STATE"
+		log "cannot write inhibit-charge to $BAT/charge_behaviour; leaving suspend to the kernel"
+		exit 0
+	fi
+	# Wait until the driver releases qcom-battmgr-charge (wakeup_count read
+	# blocks while a wakeup event is in progress; give it up to 6 s).
+	i=0
+	while [ "$i" -lt 24 ]; do
+		if timeout 1 cat /sys/power/wakeup_count >/dev/null 2>&1; then
+			log "charge inhibited; charger wake source released"
+			exit 0
+		fi
+		i=$((i + 1))
+		sleep 0.25
+	done
+	log "charger wake source did not release after inhibit-charge; restoring charging and aborting suspend"
+	printf 'auto\n' > "$BAT/charge_behaviour" 2>/dev/null || true
+	rm -f "$STATE"
+	exit 1
+	;;
+post)
+	[ -f "$STATE" ] || exit 0
+	prev=$(cat "$STATE" 2>/dev/null || echo auto)
+	rm -f "$STATE"
+	case "$prev" in auto|inhibit-charge) ;; *) prev=auto ;; esac
+	if [ -w "$BAT/charge_behaviour" ]; then
+		printf '%s\n' "$prev" > "$BAT/charge_behaviour" 2>/dev/null && log "charging restored ($prev)" || log "failed to restore charge_behaviour=$prev"
+	fi
+	exit 0
+	;;
+*)
+	echo "usage: $0 pre|post" >&2
+	exit 2
+	;;
+esac

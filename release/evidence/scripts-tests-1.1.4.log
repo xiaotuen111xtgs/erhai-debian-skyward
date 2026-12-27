@@ -1,0 +1,19 @@
+=== 1.1.4 tests ===
+test-skyward-to-android: 238 passed, 0 failed
+test-skyward-auto-detect: 133 passed, 0 failed
+test-skyward-store-extract: 21 passed, 0 failed
+test-skyward-status: 122 passed, 0 failed
+test-skyward-to-android-via-recovery: 99 passed, 0 failed
+test-erhai-compat: 39 passed, 0 failed
+--- power diag host smoke ---
+Bundle:   /tmp/pw6
+Tarball:  /tmp/pw6.tar.gz
+* no wakeup source is currently active (active_since != 0); wakeup_sources history is listed separately.
+* previous-boot end could not be classified (unknown); on the next boot check journalctl -b -1 | grep -E "reboot.target|poweroff.target|systemd-reboot|systemd-poweroff|Kernel panic".
+--- D1 offline parse ---
+D1 qcom parse: False 1 126716 3119896
+D1 prev boot classify: clean-reboot
+--- charge-suspend/help+syntax ---
+syntax_ok
+Usage: sudo erhai-charge-suspend status|install|remove|run
+  status   show charger state, charge_behaviour and whether the sleep hook is installed

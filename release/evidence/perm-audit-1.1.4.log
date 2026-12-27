@@ -1,0 +1,3 @@
+=== 1.1.4 clean rootfs permission audit ===
+[sudo] password for deepseekharness: erhai-permission-fix: root=/home/deepseekharness/debianforerhai/build/forky-build/forky-rootfs manifest=/home/deepseekharness/debianforerhai/build/forky-build/forky-rootfs/usr/share/erhai-permissions/rootfs-manifest.tsv.gz entries=1611 mode=audit
+anomalies: 0 path ownership/mode + 0 critical setuid

@@ -9,12 +9,13 @@
 set -euo pipefail
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 FROM=${1:-}; TO=${2:-}
-[ -n "$FROM" ] && [ -n "$TO" ] || { echo "usage: $0 FROM TO (1.0.0 1.1.0 | 1.1.0 1.1.1 | 1.1.1 1.1.2 | 1.1.2 1.1.3)" >&2; exit 2; }
+[ -n "$FROM" ] && [ -n "$TO" ] || { echo "usage: $0 FROM TO (1.0.0 1.1.0 | 1.1.0 1.1.1 | 1.1.1 1.1.2 | 1.1.2 1.1.3 | 1.1.3 1.1.4)" >&2; exit 2; }
 case "$FROM-$TO" in
 	1.0.0-1.1.0) DEFAULT=scripts; DIST=1 ;;
 	1.1.0-1.1.1) DEFAULT=overlay; DIST=0 ;;
 	1.1.1-1.1.2) DEFAULT=overlay; DIST=0 ;;
 	1.1.2-1.1.3) DEFAULT=overlay; DIST=0 ;;
+	1.1.3-1.1.4) DEFAULT=overlay; DIST=0 ;;
 	*) echo "unsupported pack: $FROM -> $TO" >&2; exit 2 ;;
 esac
 NAME="erhai-update-pack-${FROM}-to-${TO}"
@@ -40,7 +41,7 @@ for f in skyward-to-android skyward-to-android-via-recovery skyward-status \
          skyward-request-debian skyward-backup-android skyward-store-extract \
          skyward-switch-common.sh erhai-gpu-diag erhai-bt-diag erhai-hw-diag \
          erhai-compat-report erhai-camera-diag erhai-media-diag erhai-flashlight-diag erhai-media-av1 \
-         erhai-permission-fix erhai-system-audit erhai-power-diag; do
+         erhai-permission-fix erhai-system-audit erhai-power-diag erhai-charge-suspend; do
 	copy_script "$SCRIPTS/$f" "$f"
 done
 # user-facing helpers live in /usr/bin (default user PATH)

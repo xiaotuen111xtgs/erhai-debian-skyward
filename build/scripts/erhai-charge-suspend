@@ -1,0 +1,94 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Work around the charger/suspend interaction in erhai's custom qcom_battmgr
+# charging driver: while a non-SDP/CDP charger is online it holds the
+# qcom-battmgr-charge wakeup source active and qcom_battmgr_prepare_sleep()
+# vetoes suspend; reading /sys/power/wakeup_count also blocks. This tool
+# installs an opt-in systemd-suspend.service drop-in that inhibits charging
+# (charge_behaviour=inhibit-charge) before sleep and restores it after resume.
+#
+#   sudo erhai-charge-suspend status
+#   sudo erhai-charge-suspend install   # opt-in: enable for systemctl/KDE/GNOME/auto-suspend
+#   sudo erhai-charge-suspend remove
+#   sudo erhai-charge-suspend run       # install if needed + systemctl suspend
+#
+# Trade-off: charging is paused while the tablet sleeps; it resumes on wake.
+# If the hook cannot release the charger wake source it restores charging and
+# aborts suspend (instead of hanging). Uninstall with 'remove' to revert.
+set -u
+PROG=erhai-charge-suspend
+UNIT_DIR=/etc/systemd/system/systemd-suspend.service.d
+CONF=$UNIT_DIR/10-erhai-charge.conf
+HOOK=/usr/libexec/erhai-charge-sleep-hook
+BAT=/sys/class/power_supply/qcom-battmgr-bat
+USB=/sys/class/power_supply/qcom-battmgr-usb
+STATE=/run/erhai-charge-suspend.state
+usage() {
+	cat <<'EOF'
+Usage: sudo erhai-charge-suspend status|install|remove|run
+  status   show charger state, charge_behaviour and whether the sleep hook is installed
+  install  install /etc/systemd/system/systemd-suspend.service.d/10-erhai-charge.conf
+           (opt-in; inhibits charging during suspend and restores it on resume)
+  remove   remove the drop-in and restore charge_behaviour=auto
+  run      ensure the drop-in is installed, then run systemctl suspend
+EOF
+}
+root() { [ "$(id -u)" = 0 ] || { echo "$PROG: run as root (sudo)" >&2; exit 1; }; }
+show_status() {
+	online=$(cat "$USB/online" 2>/dev/null || echo '?')
+	beh=$(cat "$BAT/charge_behaviour" 2>/dev/null || echo '?')
+	status=$(cat "$BAT/status" 2>/dev/null || echo '?')
+	echo "charger: usb_online=$online status=$status charge_behaviour=$beh"
+	if timeout 1 cat /sys/power/wakeup_count >/dev/null 2>&1; then
+		echo "wakeup_count: readable"
+	else
+		echo "wakeup_count: BLOCKED (a wakeup event is in progress; with a charger this is qcom-battmgr-charge)"
+	fi
+	if [ -f "$CONF" ]; then echo "sleep hook: INSTALLED ($CONF)"; else echo "sleep hook: not installed"; fi
+	[ -x "$HOOK" ] || echo "warning: $HOOK missing; install/reinstall the 1.1.4 update pack"
+}
+install_hook() {
+	root
+	[ -x "$HOOK" ] || { echo "$PROG: $HOOK missing (1.1.4 update pack not installed?)" >&2; exit 1; }
+	mkdir -p "$UNIT_DIR"
+	cat > "$CONF" <<'EOF'
+# erhai-charge-suspend (opt-in): qcom_battmgr vetoes suspend while charging.
+# Inhibit charging before systemd-sleep reads wakeup_count; restore on resume.
+[Service]
+ExecStartPre=/usr/libexec/erhai-charge-sleep-hook pre
+ExecStopPost=/usr/libexec/erhai-charge-sleep-hook post
+EOF
+	chmod 0644 "$CONF"
+	if command -v systemctl >/dev/null 2>&1; then systemctl daemon-reload || true; fi
+	echo "$PROG: installed $CONF (charging pauses during suspend; restored on resume)"
+}
+remove_hook() {
+	root
+	rm -f "$CONF"
+	rmdir "$UNIT_DIR" 2>/dev/null || true
+	if command -v systemctl >/dev/null 2>&1; then systemctl daemon-reload || true; fi
+	if [ -w "$BAT/charge_behaviour" ]; then printf 'auto\n' > "$BAT/charge_behaviour" 2>/dev/null || true; fi
+	rm -f "$STATE"
+	echo "$PROG: removed $CONF; charge_behaviour=auto"
+}
+case "${1:-status}" in
+	status) show_status ;;
+	install) install_hook ;;
+	remove|uninstall) remove_hook ;;
+	run)
+		root
+		[ -f "$CONF" ] || install_hook
+		echo "$PROG: suspending (charging will be inhibited during sleep)"
+		systemctl suspend
+		rc=$?
+		# ExecStopPost restores charging after resume; fallback in case the
+		# unit did not run the hook.
+		if [ -f "$STATE" ]; then
+			prev=$(cat "$STATE" 2>/dev/null || echo auto); rm -f "$STATE"
+			[ -w "$BAT/charge_behaviour" ] && printf '%s\n' "${prev:-auto}" > "$BAT/charge_behaviour" 2>/dev/null || true
+		fi
+		exit "$rc"
+		;;
+	-h|--help|help) usage ;;
+	*) usage; exit 2 ;;
+esac

@@ -1,5 +1,47 @@
 # Changelog
 
+## v1.1.4 — 2026-12-27 (Debian forky) — power/shutdown follow-up
+
+### Fixed / added
+
+- **Why the charger blocks suspend (root cause)**: erhai's custom
+  `qcom_battmgr` charging driver (`erhai_should_stay_awake`) keeps
+  `qcom-battmgr-charge` awake for online non-SDP/CDP chargers, and
+  `qcom_battmgr_prepare_sleep` vetoes suspend while `charge_awake`; reading
+  `/sys/power/wakeup_count` blocks while that wakeup event is in progress
+  (`pm_get_wakeup_count(block=true)`). D2 (91 %, charging, auto) hung exactly
+  there; D1 (unplugged) read wakeup_count=63 with `qcom-battmgr-charge`
+  `active_since=0`. Not generic kernel/ABL, not `init_boot`/`boot.img`.
+- **`erhai-power-diag` 1.1.4**: timeout on every blocking sysfs/debugfs read;
+  wakeup_sources read first and parsed correctly (`active_now` =
+  `active_since != 0`, history separate, `qcom-battmgr-charge` explained);
+  `charge_behaviour`/thresholds/`charge_contract`; `--test-suspend` skips by
+  default with charger online (`--allow-charge` to force), detects actual
+  suspend from PM dmesg entries instead of `systemctl` exit time; classifies
+  previous-boot end (`clean-reboot`/`clean-poweroff`/`panic/watchdog`), collects
+  2000 previous-boot lines + logind/PowerDevil/user journal; Ctrl-C saves a
+  partial bundle; `last` optional.
+- **Opt-in `erhai-charge-suspend`** (`/usr/sbin`) + `erhai-charge-sleep-hook`
+  (`/usr/libexec`): installs `systemd-suspend.service.d/10-erhai-charge.conf`;
+  pre-hook sets `charge_behaviour=inhibit-charge`, waits for the charger wake
+  source to release, post-hook restores `auto`; pauses charging during sleep;
+  aborts quickly if not released. Not enabled by default.
+- **Shutdown/auto-boot**: D1's previous boot ended in a clean userspace
+  `systemd-reboot.service`/`reboot.target` (no panic/pstore); not evidence of
+  ABL auto-boot after poweroff. 1.1.4 reports `previous-boot-end.txt`; test
+  KDE **Shut Down** vs Restart; a real `poweroff.target` + power-on is
+  ABL/charging boot. No boot.img/init_boot change.
+- Docs POWER/CAMERA/UPDATE-PACKS; update pack `1.1.3→1.1.4`.
+
+### Verified / pending
+
+- Rootfs 103/103, GNOME 18/18, package 21/21, QEMU, update pack fixture; see
+  `release-notes/v1.1.4.md`.
+- **Device acceptance**: run new `erhai-power-diag` with/without charger (no
+  hang), `erhai-charge-suspend install` + suspend with charger, KDE Shut Down
+  previous-boot-end check; camera topic deferred.
+
+
 ## v1.1.3 — 2026-12-27 (Debian forky) — field analysis + tooling
 
 ### Added

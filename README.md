@@ -11,6 +11,15 @@ suites only — **no backports and no package-version pins** — so it can
 `apt full-upgrade` to Debian 14 stable, sid and later releases. Debian 13
 (trixie) backports and version-specific workarounds are in [OBSOLETE/](OBSOLETE/).
 
+> **Status (2026-12-27, 1.1.4):** Power follow-up: the charger/suspend
+> interaction is erhai's custom `qcom_battmgr` charging driver (keeps
+> `qcom-battmgr-charge` awake and vetoes suspend while charging; reading
+> `wakeup_count` blocks) — `erhai-power-diag` 1.1.4 no longer hangs on it and
+> an opt-in `erhai-charge-suspend` sleep hook pauses charging during sleep;
+> the last “auto-boot” in the bundle was a clean userspace `reboot.target`, not
+> ABL/poweroff. See `docs/POWER.md`. Camera report: front flicker is sensor
+> exposure settling, Chrome camera and `erhai-torch-ctl` work. Earlier:
+>
 > **Status (2026-12-27, 1.1.3):** Camera bundles show the remaining camera
 > issues are mostly layer/usage: libcamera is **single-owner** (second camera
 > app gets `Device or resource busy`; `cam -l` sees 0 while another app holds
@@ -36,6 +45,10 @@ suites only — **no backports and no package-version pins** — so it can
 
 ## Releases
 
+- **1.1.4** — power/shutdown follow-up: `erhai-power-diag` 1.1.4 (no hang,
+  correct wakeup parsing, previous-boot-end, charger skip), opt-in
+  `erhai-charge-suspend` sleep hook, qcom_battmgr charge-wake root cause;
+  1.1.3→1.1.4 update pack.
 - **1.1.3** — field analysis + tooling: camera single-owner/Chrome flag/FocusCamera
   manual slider/torch CLI; permission manifest + `erhai-permission-fix`;
   `erhai-system-audit` (legacy packages/desktop); `erhai-power-diag` (charger
@@ -73,6 +86,7 @@ The 8 GB rootfs image is inside the zip and not uploaded separately.
 | 1.1.0 (forky) | `erhai-update-pack-1.1.0-to-1.1.1.tar.gz` | adds 1.1.1 scripts/overlay (media, camera/flashlight logs, Skyward auto-detect) without changing the forky base |
 | 1.1.1 (forky) | `erhai-update-pack-1.1.1-to-1.1.2.tar.gz` | 1.1.2 field fixes: media-diag/mpv env+config, Skyward rw state-clear/exit 6, camera `--quick`/`--test-focus` + FocusCamera logging/settle; base unchanged |
 | 1.1.2 (forky) | `erhai-update-pack-1.1.2-to-1.1.3.tar.gz` | 1.1.3: permission manifest/audit/repair, system audit (legacy packages/Plasma/torch), power diag, camera holders/desktop detection, FocusCamera manual slider, `erhai-torch-ctl`, `erhai-chrome-camera`; base unchanged |
+| 1.1.3 (forky) | `erhai-update-pack-1.1.3-to-1.1.4.tar.gz` | 1.1.4: `erhai-power-diag` non-blocking/wakeup parsing/previous-boot-end/charger skip, opt-in `erhai-charge-suspend` hook; docs POWER/CAMERA; base unchanged |
 
 Details: [docs/UPDATE-PACKS.md](docs/UPDATE-PACKS.md).
 
