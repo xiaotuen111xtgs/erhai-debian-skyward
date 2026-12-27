@@ -58,6 +58,7 @@ NO_STATE=0
 FORCE=1
 DRY_RUN=0
 NO_REBOOT=0
+ALLOW_STALE_STATE=0
 CLEAR_BCB=0
 REBOOT_ARGUMENT=
 TMPWORK=
@@ -125,6 +126,11 @@ Options:
                       rebooting (only the first 2048 bytes; also supported
                       under --dry-run as a plan)
   --no-reboot         write and verify, but do not reboot
+  --allow-stale-state boot even if a patchable Skyward state could not be
+                      cleared (default: stop with exit 6 without rebooting, so
+                      Skyward recovery cannot keep showing the other system as
+                      the one that starts). Use after fixing /metadata or to
+                      boot Android anyway and clear the state later.
   --dry-run           write nothing (partitions, BCB, state); print the plan
   --log-file PATH     log file (default: /var/log/skyward-switch.log when
                       root and not --dev-dir; env SKYWARD_SWITCH_LOG)
@@ -139,6 +145,9 @@ Exit codes:
      --allow-bundled/--no-store/--from is given); nothing was written
   4  a partition write/read-back or BCB operation failed; do not reboot
   5  images are restored and verified, but the reboot command failed
+  6  images are restored and verified, but a patchable Skyward state could not
+     be cleared; nothing was rebooted (use --allow-stale-state to boot anyway,
+     then fix the state as described in docs/SKYWARD-IMAGES.md)
 
 Default source order (no --from/--from-store):
   1. /usr/share/erhai-dualboot/android-custom/ overlay: files present there
@@ -303,6 +312,7 @@ while [ $# -gt 0 ]; do
 		--no-force) FORCE=0 ;;
 		--no-state) NO_STATE=1 ;;
 		--clear-bcb) CLEAR_BCB=1 ;;
+		--allow-stale-state) ALLOW_STALE_STATE=1 ;;
 		--no-reboot) NO_REBOOT=1 ;;
 		--dry-run)
 			DRY_RUN=1
@@ -543,10 +553,16 @@ store_probe_and_extract() {
 
 acquire_switch_lock
 
-# Preflight only reads Skyward state (and the store it names). /metadata is
-# mounted read-only here and remounted read-write only when the state is
-# patched after the images have been written and verified.
-METADATA_MOUNT_OPTS=ro
+# Preflight only reads Skyward state (and the store it names). On a dry-run
+# /metadata stays read-only. A real restore mounts it read-write from the
+# start, so clearing the state after the images have been verified cannot fail
+# on a ro->rw remount (1.1.2); metadata_ensure_rw() still covers a /metadata
+# that was already mounted read-only.
+if [ "$DRY_RUN" = 1 ]; then
+	METADATA_MOUNT_OPTS=ro
+else
+	METADATA_MOUNT_OPTS=rw
+fi
 
 if [ -n "$FROM" ] && [ "$FROM_STORE" = 1 ]; then
 	fail 1 "--from and --from-store are mutually exclusive"
@@ -796,6 +812,7 @@ done
 
 # State patch plan (read-only in dry-run; --no-state skips it entirely).
 STATE_STATUS=none
+STATE_PATCH_FAILED=0
 STATE_PATH=
 if [ "$NO_STATE" = 1 ]; then
 	log "plan: Skyward state patch skipped (--no-state)"
@@ -932,11 +949,16 @@ state_warned=0
 if [ "$STATE_STATUS" = no-metadata ]; then
 	state_warned=1
 elif [ "$STATE_STATUS" = patch ]; then
-	metadata_ensure_rw
+	if ! metadata_ensure_rw; then
+		warn "could not remount /metadata read-write; Skyward state $STATE_PATH cannot be cleared"
+		state_warned=1
+		STATE_PATCH_FAILED=1
+	else
 	new_state=$TMPWORK/systems.toml.new
 	if ! result=$(toml_clear_switch_state "$STATE_PATH" "$new_state"); then
 		warn "could not edit Skyward state $STATE_PATH; original left untouched"
 		state_warned=1
+		STATE_PATCH_FAILED=1
 	elif [ "$result" = unchanged ]; then
 		log "Skyward state $STATE_PATH was already clear; no change"
 	else
@@ -955,6 +977,7 @@ elif [ "$STATE_STATUS" = patch ]; then
 		if [ "$check_state_ok" != 1 ]; then
 			warn "edited Skyward state failed sanity checks; original left untouched"
 			state_warned=1
+			STATE_PATCH_FAILED=1
 		else
 			tmp_state="$STATE_PATH.new.$$"
 			install_ok=1
@@ -972,6 +995,7 @@ elif [ "$STATE_STATUS" = patch ]; then
 			if [ "$install_ok" != 1 ]; then
 				warn "could not replace Skyward state $STATE_PATH; original left untouched"
 				state_warned=1
+				STATE_PATCH_FAILED=1
 			else
 				sync 2>/dev/null || true
 				# Re-read what landed: occupied/written/switching gone, id kept.
@@ -983,12 +1007,18 @@ elif [ "$STATE_STATUS" = patch ]; then
 				else
 					warn "Skyward state $STATE_PATH was replaced but does not read back as expected; inspect it with skyward-status"
 					state_warned=1
+					STATE_PATCH_FAILED=1
 				fi
 			fi
 		fi
 	fi
+	fi
 elif [ "$STATE_STATUS" = other-id ] || [ "$STATE_STATUS" = no-id ] || [ "$STATE_STATUS" = no-state-file ]; then
 	state_warned=1
+fi
+
+if [ "$STATE_PATCH_FAILED" = 1 ] && [ "$ALLOW_STALE_STATE" != 1 ]; then
+	fail 6 "the Android boot set is restored and verified in slot $SLOT, but Skyward state $STATE_PATH could not be cleared, so Skyward recovery would still say the other system starts (not rebooting). Fix /metadata access and run skyward-to-android again, or use --allow-stale-state to boot Android anyway and clear the state later (see docs/SKYWARD-IMAGES.md); check with skyward-status."
 fi
 
 if [ "$CLEAR_BCB" = 1 ]; then

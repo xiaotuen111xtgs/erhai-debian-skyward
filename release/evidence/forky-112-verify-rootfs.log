@@ -1,0 +1,99 @@
+[sudo] password for deepseekharness: ok   os-release is Debian
+ok   hostname erhai-debian
+ok   machine-id empty and writable (systemd generates)
+ok   dbus machine-id symlink
+ok   fstab has no active root entry
+ok   fstab has /proc /sys /dev/pts /run
+ok   package inventory present: 1209 installed packages
+ok   no Debian kernel package
+ok   no snapd/Ubuntu packages
+ok   power-profiles-daemon absent; tuned-ppd present
+ok   upower installed: 1.91.6-1
+ok   package mesa-vulkan-drivers: 26.3.2-2
+ok   package libgl1-mesa-dri: 26.3.2-2
+ok   package mesa-va-drivers: 26.3.2-2
+ok   package pipewire: 1.6.12-1+b1
+ok   package wireplumber: 0.5.21-1
+ok   package gnome-shell: 51.0-4+b1
+ok   package gdm3: 51.2-1
+ok   package gnome-core: 1:51+2
+ok   package firefox-esr: 153.8.0esr-2
+ok   package tuned: 2.27.0-1
+ok   package tuned-ppd: 2.27.0-1
+ok   package iio-sensor-proxy: 3.9-1
+ok   package libssc2: 0.4.4-2.1
+ok   package systemd-zram-generator: 1.2.1-2+b2
+ok   package libcamera-ipa: 0.8.0-4
+ok   package libcamera-tools: 0.8.0-4
+ok   package gnome-snapshot: 51.0-2
+ok   package xdg-desktop-portal-gnome: 51.0-2
+ok   package gstreamer1.0-plugins-bad: 1.28.10-3
+ok   package gstreamer1.0-libav: 1.28.10-1
+ok   package vainfo: 2.23.0-1
+ok   Mesa supports Adreno 830 natively (>= 26.3; no binary patch): 26.3.2-2
+ok   GNOME Shell >= 50 (forky/stable or newer): 51.0-4+b1
+ok   libcamera runtime installed: ['libcamera-ipa', 'libcamera-tools', 'libcamera-v4l2', 'libcamera0.8']
+ok   iio-sensor-proxy 3.9+ (libssc built in): iio=3.9-1 libssc2=0.4.4-2.1
+ok   apt sources are standard Debian suites (no backports): ['deb http://deb.debian.org/debian forky main contrib non-free-firmware', 'deb http://deb.debian.org/debian forky-updates main contrib non-free-firmware', 'deb http://deb.debian.org/debian-security forky-security main contrib non-free-firmware']
+ok   no apt version pins (apt preferences empty)
+ok   no APT::Default-Release pin
+ok   no trixie-backports package set in base
+ok   user erhai uid/gid 1000
+ok   /home/erhai owned 1000:1000
+ok   erhai in required groups: ['adm', 'dialout', 'sudo', 'audio', 'video', 'plugdev', 'systemd-journal', 'input', 'render', 'netdev', 'bluetooth']
+ok   erhai and root passwords set
+ok   root and erhai password both match "erhai": {'root': True, 'erhai': True}
+ok   setuid modes match Debian packages (sudo/su/passwd/pkexec/...)
+ok   GPU clock preload config present
+ok   rescue text console getty@tty2 enabled
+ok   sudoers grants %sudo
+ok   erhai overlay payload present (sensors/audio/camera/GPU/extensions)
+ok   GNOME Shell 51 extension metadata includes current major
+ok   distro iio-sensor-proxy binary installed
+ok   no private Debian-13 iio-sensor-proxy backport
+ok   iio drop-in only orders/env (does not replace ExecStart)
+ok   erhai-sensors units installed
+ok   GStreamer VA plugin present (libgstva.so)
+ok   GStreamer VPX plugin present (VP8/VP9 software fallback)
+ok   GNOME Snapshot + portal installed
+ok   forky qcom-va-driver installed (qcom_drv_video.so + msm alias)
+ok   erhai kernel module tree present (1560 .ko): 1560
+ok   dm-mod.ko present
+ok   modules.dep and modules.alias present
+ok   qcom-iris.ko (Adreno media) present
+ok   module vermagic matches kernel release
+ok   full erhai firmware tree: 7167
+ok   Debian regulatory.db preserved
+ok   no Debian kernel in /boot
+ok   switch scripts installed
+ok   Mesa 26.1.6 A830 binary patch tool NOT installed (OBSOLETE)
+ok   Android backup set installed
+ok   custom Android folder present
+ok   skyward-to-android support (custom/store/Skyward recovery)
+ok   Bluetooth mgmt bind fallback present
+ok   hardware compatibility collector installed
+ok   sensor import robust (--force/persist log/symlink-safe/unit ordering)
+ok   compatibility matrix installed (40 features): 40
+ok   first-boot helpers installed
+ok   Switch to Android desktop entry
+ok   1.1.1 scripts: camera/flashlight/media/AV1 toggle
+ok   AV1 patched module live + stock backup: 88f1ec551c58a71c6d7b1d42c3e35943371fd96dba4a1356b9c84b8389cc73c3
+ok   Skyward store auto-detect (no fixed by-name; fail-closed)
+ok   qcom-va-driver + ffmpeg + dav1d + VPX/VA plugins
+ok   media/camera reports and patches shipped
+ok   1.1.2 video env + mpv config
+ok   1.1.2 media diag fixes (lowercase cards, explicit VA env, mpv)
+ok   1.1.2 camera diag quick/test-focus + FocusCamera logging/settle
+ok   1.1.2 Skyward rw state-clear / exit 6
+ok   enabled GDM/NetworkManager/Bluetooth/SSH/tuned/tuned-ppd/upower
+ok   serial gettys enabled
+ok   rootfs image size 8,000,000,000: 8000000000
+ok   rootfs image ext4 with expected label/UUID
+ok   rootfs image block count matches 8e9 bytes
+ok   e2fsck -fn clean: erhai-debian: 108505/488640 files (0.2% non-contiguous), 1166708/1953125 blocks
+ok   image contains /usr/lib/os-release
+ok   image contains /etc/hostname
+ok   image contains /usr/sbin/skyward-to-android
+ok   image contains /usr/share/erhai-dualboot/android/SHA256SUMS
+
+97/97 checks passed, 0 failed (Debian GNU/Linux forky/sid)

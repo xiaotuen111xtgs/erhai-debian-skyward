@@ -1,0 +1,4 @@
+# erhai video defaults (1.1.2): qcom VA-API driver + GStreamer VA allowlist.
+# Session/systemd defaults are repeated in /usr/lib/environment.d/60-erhai-video.conf.
+LIBVA_DRIVER_NAME=qcom
+GST_VA_ALL_DRIVERS=1

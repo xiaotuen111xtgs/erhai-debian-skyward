@@ -1,0 +1,503 @@
+{
+  "checks": [
+    {
+      "name": "os-release is Debian",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "hostname erhai-debian",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "machine-id empty and writable (systemd generates)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "dbus machine-id symlink",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "fstab has no active root entry",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "fstab has /proc /sys /dev/pts /run",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "package inventory present",
+      "ok": true,
+      "detail": "1209 installed packages"
+    },
+    {
+      "name": "no Debian kernel package",
+      "ok": true,
+      "detail": "[]"
+    },
+    {
+      "name": "no snapd/Ubuntu packages",
+      "ok": true,
+      "detail": "[]"
+    },
+    {
+      "name": "power-profiles-daemon absent; tuned-ppd present",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "upower installed",
+      "ok": true,
+      "detail": "1.91.6-1"
+    },
+    {
+      "name": "package mesa-vulkan-drivers",
+      "ok": true,
+      "detail": "26.3.2-2"
+    },
+    {
+      "name": "package libgl1-mesa-dri",
+      "ok": true,
+      "detail": "26.3.2-2"
+    },
+    {
+      "name": "package mesa-va-drivers",
+      "ok": true,
+      "detail": "26.3.2-2"
+    },
+    {
+      "name": "package pipewire",
+      "ok": true,
+      "detail": "1.6.12-1+b1"
+    },
+    {
+      "name": "package wireplumber",
+      "ok": true,
+      "detail": "0.5.21-1"
+    },
+    {
+      "name": "package gnome-shell",
+      "ok": true,
+      "detail": "51.0-4+b1"
+    },
+    {
+      "name": "package gdm3",
+      "ok": true,
+      "detail": "51.2-1"
+    },
+    {
+      "name": "package gnome-core",
+      "ok": true,
+      "detail": "1:51+2"
+    },
+    {
+      "name": "package firefox-esr",
+      "ok": true,
+      "detail": "153.8.0esr-2"
+    },
+    {
+      "name": "package tuned",
+      "ok": true,
+      "detail": "2.27.0-1"
+    },
+    {
+      "name": "package tuned-ppd",
+      "ok": true,
+      "detail": "2.27.0-1"
+    },
+    {
+      "name": "package iio-sensor-proxy",
+      "ok": true,
+      "detail": "3.9-1"
+    },
+    {
+      "name": "package libssc2",
+      "ok": true,
+      "detail": "0.4.4-2.1"
+    },
+    {
+      "name": "package systemd-zram-generator",
+      "ok": true,
+      "detail": "1.2.1-2+b2"
+    },
+    {
+      "name": "package libcamera-ipa",
+      "ok": true,
+      "detail": "0.8.0-4"
+    },
+    {
+      "name": "package libcamera-tools",
+      "ok": true,
+      "detail": "0.8.0-4"
+    },
+    {
+      "name": "package gnome-snapshot",
+      "ok": true,
+      "detail": "51.0-2"
+    },
+    {
+      "name": "package xdg-desktop-portal-gnome",
+      "ok": true,
+      "detail": "51.0-2"
+    },
+    {
+      "name": "package gstreamer1.0-plugins-bad",
+      "ok": true,
+      "detail": "1.28.10-3"
+    },
+    {
+      "name": "package gstreamer1.0-libav",
+      "ok": true,
+      "detail": "1.28.10-1"
+    },
+    {
+      "name": "package vainfo",
+      "ok": true,
+      "detail": "2.23.0-1"
+    },
+    {
+      "name": "Mesa supports Adreno 830 natively (>= 26.3; no binary patch)",
+      "ok": true,
+      "detail": "26.3.2-2"
+    },
+    {
+      "name": "GNOME Shell >= 50 (forky/stable or newer)",
+      "ok": true,
+      "detail": "51.0-4+b1"
+    },
+    {
+      "name": "libcamera runtime installed",
+      "ok": true,
+      "detail": "['libcamera-ipa', 'libcamera-tools', 'libcamera-v4l2', 'libcamera0.8']"
+    },
+    {
+      "name": "iio-sensor-proxy 3.9+ (libssc built in)",
+      "ok": true,
+      "detail": "iio=3.9-1 libssc2=0.4.4-2.1"
+    },
+    {
+      "name": "apt sources are standard Debian suites (no backports)",
+      "ok": true,
+      "detail": "['deb http://deb.debian.org/debian forky main contrib non-free-firmware', 'deb http://deb.debian.org/debian forky-updates main contrib non-free-firmware', 'deb http://deb.debian.org/debian-security forky-security main contrib non-free-firmware']"
+    },
+    {
+      "name": "no apt version pins (apt preferences empty)",
+      "ok": true,
+      "detail": "[]"
+    },
+    {
+      "name": "no APT::Default-Release pin",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no trixie-backports package set in base",
+      "ok": true,
+      "detail": "[]"
+    },
+    {
+      "name": "user erhai uid/gid 1000",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "/home/erhai owned 1000:1000",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "erhai in required groups",
+      "ok": true,
+      "detail": "['adm', 'dialout', 'sudo', 'audio', 'video', 'plugdev', 'systemd-journal', 'input', 'render', 'netdev', 'bluetooth']"
+    },
+    {
+      "name": "erhai and root passwords set",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "root and erhai password both match \"erhai\"",
+      "ok": true,
+      "detail": "{'root': True, 'erhai': True}"
+    },
+    {
+      "name": "setuid modes match Debian packages (sudo/su/passwd/pkexec/...)",
+      "ok": true,
+      "detail": "[]"
+    },
+    {
+      "name": "GPU clock preload config present",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "rescue text console getty@tty2 enabled",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "sudoers grants %sudo",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "erhai overlay payload present (sensors/audio/camera/GPU/extensions)",
+      "ok": true,
+      "detail": "[]"
+    },
+    {
+      "name": "GNOME Shell 51 extension metadata includes current major",
+      "ok": true,
+      "detail": "[]"
+    },
+    {
+      "name": "distro iio-sensor-proxy binary installed",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no private Debian-13 iio-sensor-proxy backport",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "iio drop-in only orders/env (does not replace ExecStart)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "erhai-sensors units installed",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "GStreamer VA plugin present (libgstva.so)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "GStreamer VPX plugin present (VP8/VP9 software fallback)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "GNOME Snapshot + portal installed",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "forky qcom-va-driver installed (qcom_drv_video.so + msm alias)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "erhai kernel module tree present (1560 .ko)",
+      "ok": true,
+      "detail": "1560"
+    },
+    {
+      "name": "dm-mod.ko present",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "modules.dep and modules.alias present",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "qcom-iris.ko (Adreno media) present",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "module vermagic matches kernel release",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "full erhai firmware tree",
+      "ok": true,
+      "detail": "7167"
+    },
+    {
+      "name": "Debian regulatory.db preserved",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no Debian kernel in /boot",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "switch scripts installed",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Mesa 26.1.6 A830 binary patch tool NOT installed (OBSOLETE)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Android backup set installed",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "custom Android folder present",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "skyward-to-android support (custom/store/Skyward recovery)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Bluetooth mgmt bind fallback present",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "hardware compatibility collector installed",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "sensor import robust (--force/persist log/symlink-safe/unit ordering)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "compatibility matrix installed (40 features)",
+      "ok": true,
+      "detail": "40"
+    },
+    {
+      "name": "first-boot helpers installed",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Switch to Android desktop entry",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "1.1.1 scripts: camera/flashlight/media/AV1 toggle",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "AV1 patched module live + stock backup",
+      "ok": true,
+      "detail": "88f1ec551c58a71c6d7b1d42c3e35943371fd96dba4a1356b9c84b8389cc73c3"
+    },
+    {
+      "name": "Skyward store auto-detect (no fixed by-name; fail-closed)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "qcom-va-driver + ffmpeg + dav1d + VPX/VA plugins",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "media/camera reports and patches shipped",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "1.1.2 video env + mpv config",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "1.1.2 media diag fixes (lowercase cards, explicit VA env, mpv)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "1.1.2 camera diag quick/test-focus + FocusCamera logging/settle",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "1.1.2 Skyward rw state-clear / exit 6",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "enabled GDM/NetworkManager/Bluetooth/SSH/tuned/tuned-ppd/upower",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "serial gettys enabled",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "rootfs image size 8,000,000,000",
+      "ok": true,
+      "detail": "8000000000"
+    },
+    {
+      "name": "rootfs image ext4 with expected label/UUID",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "rootfs image block count matches 8e9 bytes",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "e2fsck -fn clean",
+      "ok": true,
+      "detail": "erhai-debian: 108505/488640 files (0.2% non-contiguous), 1166708/1953125 blocks"
+    },
+    {
+      "name": "image contains /usr/lib/os-release",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "image contains /etc/hostname",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "image contains /usr/sbin/skyward-to-android",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "image contains /usr/share/erhai-dualboot/android/SHA256SUMS",
+      "ok": true,
+      "detail": ""
+    }
+  ],
+  "passed": 97,
+  "failed": 0,
+  "distro": "Debian GNU/Linux forky/sid",
+  "codename": "forky",
+  "versions": {
+    "mesa-vulkan-drivers": "26.3.2-2",
+    "gnome-shell": "51.0-4+b1",
+    "iio-sensor-proxy": "3.9-1",
+    "libssc2": "0.4.4-2.1",
+    "libcamera0.8": "0.8.0-4",
+    "pipewire": "1.6.12-1+b1",
+    "wireplumber": "0.5.21-1",
+    "gstreamer1.0-plugins-bad": "1.28.10-3"
+  }
+}

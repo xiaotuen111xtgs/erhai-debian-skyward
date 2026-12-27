@@ -11,14 +11,23 @@ suites only — **no backports and no package-version pins** — so it can
 `apt full-upgrade` to Debian 14 stable, sid and later releases. Debian 13
 (trixie) backports and version-specific workarounds are in [OBSOLETE/](OBSOLETE/).
 
-> **Status (2026-12-25):** The tester reports the patched hardware (GPU,
-> Bluetooth, display, sensors import, etc.) works; **the Pogo keyboard and the
-> touch pen remain unknown/untested**. GNOME Snapshot camera detection was a
-> Debian 13 libcamera 0.7/0.8 split (fixed by forky's 0.8-only stack); camera
-> and flashlight log receivers are in **1.1.1**. See [docs/STATUS.md](docs/STATUS.md).
+> **Status (2026-12-25, 1.1.2):** The tester reports the patched hardware (GPU,
+> Bluetooth, display, sensors import, etc.) works and **browser video
+> acceleration works**; **the Pogo keyboard and the touch pen remain
+> unknown/untested**. 1.1.1 field log: `qcom-va-driver-tests` 24/25 and AV1
+> hardware **26/26** (AV1 decode now device-qualified); only the truncated
+> `decoder/error-recovery` case fails. Remaining field reports — mpv hardware
+> decode, “Android boots but Skyward recovery still says Debian”, front camera
+> flicker and rear focus — are addressed with fixes/diagnostics in **1.1.2**
+> ([docs/MEDIA.md](docs/MEDIA.md), [docs/SKYWARD-IMAGES.md](docs/SKYWARD-IMAGES.md),
+> [docs/CAMERA.md](docs/CAMERA.md)); see [docs/STATUS.md](docs/STATUS.md).
 
 ## Releases
 
+- **1.1.2** — field fixes: `erhai-media-diag` + `LIBVA_DRIVER_NAME=qcom` +
+  `/etc/mpv/mpv.conf` (mpv hardware decode), Skyward rw state-clear/exit-6
+  (stale recovery fix), camera receiver `--quick`/`--test-focus` + FocusCamera
+  logging/settle; 1.1.1→1.1.2 update pack.
 - **1.1.1** — media acceleration matrix + AV1 kernel module, camera/flashlight
   log receivers, Skyward automatic Android image detection, 1.1.0 update pack.
 - **1.1.0** — first **Debian forky** build, OBSOLETE Debian 13 backports,
@@ -29,15 +38,15 @@ The 2.4 GB Skyward zip is split into `<2 GiB` parts:
 
 ```sh
 sha256sum -c SHA256SUMS.assets
-cat debian14-forky-skyward-erhai-1.1.0.zip.part-00 debian14-forky-skyward-erhai-1.1.0.zip.part-01 \
-  > debian14-forky-skyward-erhai-1.1.0.zip
-sha256sum debian14-forky-skyward-erhai-1.1.0.zip
-# 1.1.0: c40f94b59a261c52e98397f2afcc7999a047e10cf207a51aefb9150665181401
+cat debian14-forky-skyward-erhai-1.1.2.zip.part-00 debian14-forky-skyward-erhai-1.1.2.zip.part-01 \
+  > debian14-forky-skyward-erhai-1.1.2.zip
+sha256sum debian14-forky-skyward-erhai-1.1.2.zip
 ```
 
-Asset tables/hashes: [release/ASSETS-1.1.0.md](release/ASSETS-1.1.0.md),
-[release/ASSETS-1.1.1.md](release/ASSETS-1.1.1.md) and the release notes
-([1.1.0](release-notes/v1.1.0.md), [1.1.1](release-notes/v1.1.1.md)).
+Asset tables/hashes: [release/ASSETS-1.1.2.md](release/ASSETS-1.1.2.md)
+(and [1.1.0](release/ASSETS-1.1.0.md), [1.1.1](release/ASSETS-1.1.1.md)) and the
+release notes ([1.1.0](release-notes/v1.1.0.md),
+[1.1.1](release-notes/v1.1.1.md), [1.1.2](release-notes/v1.1.2.md)).
 The 8 GB rootfs image is inside the zip and not uploaded separately.
 
 ### Update packs
@@ -46,6 +55,7 @@ The 8 GB rootfs image is inside the zip and not uploaded separately.
 |---|---|---|
 | 1.0.0 (Debian 13) | `erhai-update-pack-1.0.0-to-1.1.0.tar.gz` | updates scripts only by default; opt-in `--dist-upgrade-forky --yes` converts trixie→forky in place (backup, 20–40 min, ≥6 GiB free; fresh 1.1.x install is safer) |
 | 1.1.0 (forky) | `erhai-update-pack-1.1.0-to-1.1.1.tar.gz` | adds 1.1.1 scripts/overlay (media, camera/flashlight logs, Skyward auto-detect) without changing the forky base |
+| 1.1.1 (forky) | `erhai-update-pack-1.1.1-to-1.1.2.tar.gz` | 1.1.2 field fixes: media-diag/mpv env+config, Skyward rw state-clear/exit 6, camera `--quick`/`--test-focus` + FocusCamera logging/settle; base unchanged |
 
 Details: [docs/UPDATE-PACKS.md](docs/UPDATE-PACKS.md).
 
