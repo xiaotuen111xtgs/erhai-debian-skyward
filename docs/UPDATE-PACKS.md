@@ -8,6 +8,7 @@ They are **not** full rootfs images; the release zip is the clean install path.
 | `erhai-update-pack-1.0.0-to-1.1.0.tar.gz` | 1.0.0 (Debian 13 trixie) | 1.1.0 (Debian forky) | `--scripts-only` | `--dist-upgrade-forky --yes` (in-place trixie→forky) |
 | `erhai-update-pack-1.1.0-to-1.1.1.tar.gz` | 1.1.0 (forky) | 1.1.1 (forky) | scripts + forky overlay | `--scripts-only`, `--dry-run`, `--root DIR` |
 | `erhai-update-pack-1.1.1-to-1.1.2.tar.gz` | 1.1.1 (forky) | 1.1.2 (forky) | scripts + forky overlay (env/mpv/focus/media/skyward) | `--scripts-only`, `--dry-run`, `--root DIR` |
+| `erhai-update-pack-1.1.2-to-1.1.3.tar.gz` | 1.1.2 (forky) | 1.1.3 (forky) | scripts + overlay + permission manifest (`/usr/bin` helpers, camera/FocusCamera, power/permission tools) | `--scripts-only`, `--dry-run`, `--root DIR` |
 
 ## 1.0.0 → 1.1.0
 
@@ -76,6 +77,30 @@ sudo reboot                       # needed for /etc/environment, profile.d, Focu
 - Backups: `/var/backups/erhai-update-1.1.1-to-1.1.2/`.
 - 1.1.0 users: apply the 1.1.1 pack first, then this one. 1.0.0 users: 1.1.0
   pack first (in-place forky conversion), then 1.1.1, then 1.1.2.
+
+## 1.1.2 → 1.1.3
+
+```sh
+tar -xzf erhai-update-pack-1.1.2-to-1.1.3.tar.gz
+cd erhai-update-pack-1.1.2-to-1.1.3
+sudo ./install.sh                 # scripts + overlay + permission manifest
+sudo reboot                       # needed for FocusCamera/Chromium overlay
+sudo erhai-system-audit           # ownership/legacy packages/desktop/camera holders
+sudo erhai-permission-fix --audit # then --apply if /etc etc. were chowned
+```
+
+- Does **not** change suites, kernel, modules/firmware, boot set or the rootfs
+  package base; no new apt packages.
+- Adds `erhai-permission-fix` + `rootfs-manifest.tsv.gz`,
+  `erhai-system-audit`, `erhai-power-diag`, `erhai-torch-ctl` and
+  `erhai-chrome-camera`; updates `erhai-camera-diag` (camera busy holders,
+  desktop/GNOME detection), `erhai-focus-camera` (manual slider) and
+  `/etc/chromium.d/erhai-pipewire-camera`.
+- For the 2026-12-27 field system (KDE Plasma, `libcamera0.7` +
+  `gstreamer1.0-vaapi` leftovers, `/etc` owned erhai): run
+  `erhai-system-audit`; purge camera/media leftovers; `erhai-permission-fix
+  --apply`; see `docs/PERMISSIONS.md`, `docs/CAMERA.md`, `docs/POWER.md`.
+- 1.0.0 users: 1.1.0 → 1.1.1 → 1.1.2 → 1.1.3 packs in order, or fresh 1.1.3.
 
 ## Verification
 

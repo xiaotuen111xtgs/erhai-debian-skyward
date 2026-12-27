@@ -1,5 +1,46 @@
 # Changelog
 
+## v1.1.3 — 2026-12-27 (Debian forky) — field analysis + tooling
+
+### Added
+
+- **Camera analysis/tooling**: `erhai-camera-diag` 1.1.3 detects camera
+  holders/`camera_busy` and the active desktop (GNOME Shell vs KDE
+  Plasma/Hyprland), warns when `cam -l`/front launch is blocked by a busy
+  camera, and keeps `--quick`/`--test-focus`; `erhai-focus-camera` gains a
+  manual focus slider (0..1023) for diagnosing the CN3927 VCM (field bundles
+  show it moves and converges to 320) and GNOME Snapshot’s missing AF;
+  `erhai-torch-ctl` tests the torch headlessly; `erhai-chrome-camera` and
+  `/etc/chromium.d/erhai-pipewire-camera` launch Chromium-family browsers with
+  `WebRtcPipeWireCamera` (Chrome needs the PipeWire camera portal; `--preload`
+  uses libcamera-v4l2). Camera is single-owner: close the first app before
+  opening another; `docs/CAMERA.md` documents D1/D2 evidence.
+- **Permissions**: clean-image manifest (`rootfs-manifest.tsv.gz`),
+  `erhai-permission-fix --audit|--apply|--check` (restores `/etc` etc.,
+  preserves modes/setuid, avoids destructive recursive chown), and
+  `docs/PERMISSIONS.md`. Clean 1.1.2/1.1.3 `/etc` is root:root; the field
+  system had `/etc` erhai-owned and trixie leftovers (`libcamera0.7`,
+  `gstreamer1.0-vaapi`) — not from the clean image.
+- **System audit**: `erhai-system-audit` — ownership/setuid, legacy
+  trixie/backports packages, apt sources, desktop/GNOME Shell/Plasma, camera
+  holders, browsers, charger/wakeup summary.
+- **Power diagnostics**: `erhai-power-diag` (`--test-suspend`) collects
+  power supplies/wakeup_sources/suspend_stats, dmesg/journal incl. previous
+  boot, pstore/ramoops, last -x, misc BCB; `docs/POWER.md` separates
+  kernel/PM wakeups from ABL charging boot and answers the boot.img/init_boot
+  question (init_boot cannot cause suspend/power-off; Debian uses the Ubuntu
+  kernel in boot.img, which can affect kernel PM but cannot power on from off).
+- Update pack `1.1.2→1.1.3`; tests/verifier/evidence updated.
+
+### Known
+
+- Front camera flicker, rear focus sharpness and charger wake/power-off still
+  need the new bundles (`--quick`, `--test-focus`, `erhai-power-diag`, Android
+  power-off test); no speculative hardware/power change in 1.1.3.
+- The 2026-12-27 field system runs KDE Plasma with trixie leftovers; clean
+  1.1.x boots GNOME and has libcamera 0.8 only.
+
+
 ## v1.1.2 — 2026-12-25 (Debian forky) — field fixes
 
 ### Fixed
