@@ -155,3 +155,111 @@ sudo erhai-camera-diag --quick --target front --launch front --no-wait
   brightness pulsing (AE/banding), colour cycling (AWB), horizontal rolling
   bars (50 Hz lighting), or tearing (CSI/presentation); that plus the bundle
   separates the causes. No speculative sensor/register hack is applied in 1.1.2.
+
+## 1.1.3 — field analysis of the 2026-12-27 camera bundles (D1/D2)
+
+Two bundles were captured on the 2026-12-27 session (user `lai92`, KDE Plasma
+session):
+
+- **D1** `erhai-camera-diag-20261227-030711` (launch=front, 60 s/phase)
+- **D2** `erhai-camera-diag-20261227-032751` (launch=front, 60 s/phase)
+
+### What the logs show
+
+* **One camera app at a time is hardware/libcamera ownership, not a rootfs
+  bug.** In both bundles `cam -l` failed at preflight with:
+  `sc1300cs 11-0036: Unable to set controls: Device or resource busy` and
+  `msm_csiphy4[1] -> msm_csid0[0]: Device or resource busy` → “Available
+  cameras:” empty (`cam -l` sees 0). Something already held the rear sensor.
+  * **D1:** Snapshot PID 19848 was open since 03:04; FocusCamera PID 19776
+    opened at 03:07:31 and its sweep worked (previous focus 384 → coarse best
+    384 → fine best 320 → `focus set to best=320`). Snapshot then failed at
+    03:07:47/54/55 with `Could not start camerabin: Element failed to change
+    its state` — **the camera was busy in FocusCamera**, not the old 0.7/0.8
+    split or the portal.
+  * **D2:** FocusCamera PID 7226 ran 03:28:53–03:29:01; its sweep logs:
+    `previous_focus=384`, coarse scores `256:5.56e-03`, fine scores
+    `192:5.95e-03 256:1.57e-02 320:3.61e-02` → `focus set to best=320`; the app
+    exited at 03:29:01. Snapshot PID 8346 started at 03:29:08, called
+    `OpenPipeWireRemote` at 03:29:09; WirePlumber configured the stream
+    (1920x1080, soft ISP) and worked. **The second app succeeds once the first
+    one closes.**
+  * Therefore: close Snapshot / FocusCamera / Chrome / any other camera app
+    before starting another; `cam -l` and `--launch front` only work when no
+    camera app holds the sensor. `erhai-camera-diag` 1.1.3 detects the busy
+    state (`camera_busy=yes`, `preflight/camera/holders.txt`) and warns
+    instead of silently treating it as “no cameras”.
+* **Chrome cannot see the cameras because it does not use the libcamera
+  path.** The qcom-camss `/dev/video2..21` nodes are ISP/VFE nodes, not UVC
+  cameras; Chrome/Chromium enumerates V4L2 (or the PipeWire camera portal only
+  when the feature is enabled). D2 packages do not even include Chrome (it is
+  a manual install); the same applies to Chrome on other Linux phones.
+  * Enable `chrome://flags/#enable-webrtc-pipewire-camera`
+    (`WebRtcPipeWireCamera`) and restart Chrome, or launch it with
+    `erhai-chrome-camera` (adds `--enable-features=WebRtcPipeWireCamera`).
+    Then it uses the xdg-desktop-portal Camera interface + PipeWire, the same
+    path as Snapshot; close other camera apps first.
+  * `erhai-chrome-camera --preload` additionally sets
+    `LD_PRELOAD=/usr/libexec/aarch64-linux-gnu/libcamera/v4l2-compat.so`
+    (`libcamera-v4l2` is installed; Chromium's sandbox may clear LD_PRELOAD —
+    try the flag first). `erhai-chrome-camera --list` shows detected browsers.
+  * Firefox (PipeWire camera) or GNOME Snapshot are alternatives; under KDE
+    Plasma, the portal in use must provide `org.freedesktop.portal.Camera`
+    (Snapshot worked in D2 under Plasma, so the portal path is present).
+* **Rear focus:** the CN3927 VCM **works** — both bundles show focus moving,
+  Tenengrad scoring and convergence to 320 (not “motor unavailable”). So
+  “cannot focus” is not a missing motor/driver; it is either the auto-sweep
+  choosing a position that is not sharp for that scene, or optics/VCM
+  calibration. 1.1.3 adds a **manual focus slider (0..1023)** to FocusCamera:
+  drag it and see whether any position is sharp. If a different position is
+  sharp, the sweep/ROI/score is the issue; if no position is sharp, it is
+  lens/VCM/optics. GNOME Snapshot has no autofocus at all (simple IPA).
+  `--test-focus` (see below) writes/reads positions and restores.
+* **Front camera / flashlight:** front was **not tested**; `--launch front`
+  could not run because `cam -l` found no index while the camera was busy. The
+  flashlight was not tested because the session is **KDE Plasma**
+  (`plasmashell`, `kwin_wayland`, `xdg-desktop-portal-kde`, `hyprpolkitagent`;
+  `gnome-shell` is installed but not running; `gnome-extensions` reports
+  “Failed to connect to GNOME Shell”). The GNOME `erhai-torch` extension only
+  exists under GNOME Shell — the clean 1.1.x rootfs boots GNOME at GDM, so this
+  is a session choice, not a clean-rootfs defect. 1.1.3 adds
+  **`erhai-torch-ctl`** (headless: root sysfs or logind `SetBrightness`) so the
+  torch can be tested from Plasma/console:
+  `sudo erhai-torch-ctl on 200` … `sudo erhai-torch-ctl off` (or
+  `erhai-torch-ctl status`; `--seconds N` auto-off).
+* **Not a clean 1.1.x package set:** D2 has `libcamera0.7 0.7.1-1~bpo13+1` and
+  `gstreamer1.0-vaapi 1.26.2-1` — Debian 13/trixie-backports leftovers that
+  are **not** in the clean 1.1.2/1.1.3 rootfs (only `libcamera0.8`; no
+  `gstreamer1.0-vaapi`). They are not what made Snapshot fail (the 0.7/0.8
+  split is gone: `libspa` and `libgstlibcamera` link `libcamera.so.0.8`), but
+  they indicate an in-place upgrade or added trixie repo; purge them:
+  `sudo apt purge libcamera0.7 gstreamer1.0-vaapi && sudo apt autoremove`.
+  `sudo erhai-system-audit` reports this and the desktop/package state.
+
+### 1.1.3 receiver and app changes
+
+* `erhai-camera-diag` 1.1.3: camera holder detection + `camera_busy` fact and
+  warning; `desktop_session`/`gnome_shell_running`/`other_desktop_running`
+  facts and a GNOME-Shell-missing warning; front launch message mentions busy
+  camera; `--quick`, `--test-focus`, user-home output retained.
+* `erhai-focus-camera`: manual focus slider (0..1023) with live position/log;
+  auto-sweep updates the slider; existing stderr logs and 2-frame VCM settle.
+* `erhai-torch-ctl`: headless torch on/off/status/level/auto-off.
+* `erhai-chrome-camera`: Chromium-family launcher with the PipeWire camera
+  feature (optional `--preload`); `/etc/chromium.d/erhai-pipewire-camera` for
+  Debian Chromium.
+
+### Recommended next captures
+
+```sh
+# 1. Close Snapshot/FocusCamera/Chrome, then:
+sudo erhai-camera-diag --quick --target all --launch snapshot --no-wait
+# 2. Rear focus: FocusCamera + VCM test (auto and manual slider)
+sudo erhai-camera-diag --target rear --launch focus --test-focus --duration 30 --no-wait
+# 3. Front (camera must be free; cam -l should list 2 cameras)
+sudo erhai-camera-diag --target front --launch snapshot --duration 30 --no-wait
+# 4. Flashlight without GNOME:
+sudo erhai-torch-ctl on 200; sudo erhai-torch-ctl off
+# 5. Chrome camera (close other camera apps first):
+erhai-chrome-camera
+```

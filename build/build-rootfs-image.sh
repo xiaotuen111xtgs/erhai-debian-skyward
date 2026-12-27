@@ -44,8 +44,13 @@ install -m 0755 "$SCRIPTS/erhai-gpu-diag" "$ROOTFS/usr/sbin/erhai-gpu-diag"
 install -m 0755 "$SCRIPTS/erhai-bt-diag" "$ROOTFS/usr/sbin/erhai-bt-diag"
 install -m 0755 "$SCRIPTS/erhai-hw-diag" "$ROOTFS/usr/sbin/erhai-hw-diag"
 install -m 0755 "$SCRIPTS/erhai-compat-report" "$ROOTFS/usr/sbin/erhai-compat-report"
-for extra in erhai-camera-diag erhai-flashlight-diag erhai-media-diag erhai-media-av1 erhai-torch-state; do
+for extra in erhai-camera-diag erhai-flashlight-diag erhai-media-diag erhai-media-av1 erhai-torch-state \
+	erhai-permission-fix erhai-system-audit erhai-power-diag; do
 	[ -f "$SCRIPTS/$extra" ] && install -m 0755 "$SCRIPTS/$extra" "$ROOTFS/usr/sbin/$extra"
+done
+# user-facing helpers (default user PATH has /usr/bin, not /usr/sbin)
+for extra in erhai-torch-ctl erhai-chrome-camera; do
+	[ -f "$SCRIPTS/$extra" ] && install -m 0755 "$SCRIPTS/$extra" "$ROOTFS/usr/bin/$extra"
 done
 install -d -m 0755 "$ROOTFS/usr/share/erhai-dualboot/compat"
 install -m 0644 "$BUILD/compat/matrix.json" "$ROOTFS/usr/share/erhai-dualboot/compat/matrix.json"
@@ -117,6 +122,10 @@ mkdir -p "$ROOTFS/var/cache/apt/archives/partial" "$ROOTFS/var/lib/apt/lists/par
 install -d -m 0755 "$ROOTFS/usr/share/doc/erhai-debian"
 install -m 0644 "$ASSETS/README.firstboot.md" "$ROOTFS/usr/share/doc/erhai-debian/FIRSTBOOT.md"
 [ -f "$BUILD/../README.md" ] && install -m 0644 "$BUILD/../README.md" "$ROOTFS/usr/share/doc/erhai-debian/README.md" || true
+
+echo "== generating rootfs permission manifest =="
+install -d -m 0755 "$ROOTFS/usr/share/erhai-permissions"
+python3 "$BUILD/gen-permission-manifest.py" "$ROOTFS" "$ROOTFS/usr/share/erhai-permissions/rootfs-manifest.tsv.gz"
 
 echo "== checking tree size =="
 TREE_BYTES=$(du -sb --one-file-system "$ROOTFS" | awk '{print $1}')

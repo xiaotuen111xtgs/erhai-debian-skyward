@@ -1,0 +1,63 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Launch a Chromium-family browser with the PipeWire camera portal enabled.
+# Chromium/Chrome does not use the V4L2/libcamera path the way GNOME Snapshot
+# does; WebRtcPipeWireCamera makes it enumerate cameras through
+# xdg-desktop-portal + PipeWire. Still single-owner: close other camera apps.
+#
+#   erhai-chrome-camera [--browser PATH] [--preload] [browser args...]
+#   erhai-chrome-camera --list
+#
+# --preload uses libcamera's libcamera-v4l2 v4l2-compat.so (LD_PRELOAD) as a
+# fallback; Chromium's sandbox may clear LD_PRELOAD, so try the flag first.
+set -u
+PROG=erhai-chrome-camera
+PRELOAD=/usr/libexec/aarch64-linux-gnu/libcamera/v4l2-compat.so
+usage() {
+	cat <<'EOF'
+Usage: erhai-chrome-camera [--browser PATH] [--preload] [browser args...]
+       erhai-chrome-camera --list
+Launches google-chrome-stable / google-chrome / chromium / chromium-browser /
+brave-browser / microsoft-edge with --enable-features=WebRtcPipeWireCamera
+(Chrome: chrome://flags/#enable-webrtc-pipewire-camera), so the browser sees
+cameras through the xdg-desktop-portal Camera interface + PipeWire.
+Close GNOME Snapshot / Rear Focus Camera before using the browser camera.
+--preload also sets LD_PRELOAD=<v4l2-compat.so> (libcamera V4L2 compat layer).
+EOF
+}
+browser=; preload=0; list=0
+while [ $# -gt 0 ]; do
+	case "$1" in
+		-h|--help) usage; exit 0 ;;
+		--list) list=1; shift ;;
+		--preload) preload=1; shift ;;
+		--browser) [ $# -ge 2 ] || { usage; exit 2; }; browser=$2; shift 2 ;;
+		--browser=*) browser=${1#*=}; shift ;;
+		--) shift; break ;;
+		*) break ;;
+	esac
+done
+if [ -z "$browser" ]; then
+	for b in "${BROWSER:-}" google-chrome-stable google-chrome chromium chromium-browser brave-browser microsoft-edge vivaldi-stable; do
+		[ -n "$b" ] || continue
+		if command -v "$b" >/dev/null 2>&1; then browser=$(command -v "$b"); break; fi
+	done
+fi
+if [ "$list" = 1 ] || [ -z "$browser" ]; then
+	echo "browsers found:"
+	for b in google-chrome-stable google-chrome chromium chromium-browser brave-browser microsoft-edge vivaldi-stable; do
+		p=$(command -v "$b" 2>/dev/null || true); [ -n "$p" ] && echo "  $b -> $p"
+	done
+	[ -n "$browser" ] && echo "selected: $browser"
+	[ "$list" = 1 ] && exit 0
+	echo "$PROG: no Chromium-family browser found (install one or use --browser PATH)" >&2
+	exit 1
+fi
+[ -x "$browser" ] || { echo "$PROG: browser not executable: $browser" >&2; exit 1; }
+if [ "$preload" = 1 ]; then
+	[ -r "$PRELOAD" ] || { echo "$PROG: $PRELOAD missing (libcamera-v4l2 not installed?)" >&2; exit 1; }
+	echo "$PROG: launching $browser with PipeWire camera + LD_PRELOAD=$PRELOAD" >&2
+	exec env LD_PRELOAD="${LD_PRELOAD:+$LD_PRELOAD:}$PRELOAD" "$browser" --enable-features=WebRtcPipeWireCamera "$@"
+fi
+echo "$PROG: launching $browser with --enable-features=WebRtcPipeWireCamera" >&2
+exec "$browser" --enable-features=WebRtcPipeWireCamera "$@"
