@@ -1,3 +1,4 @@
+```bash
 #!/usr/bin/env bash
 set -euo pipefail
 
@@ -35,11 +36,12 @@ apt-get install -y --no-install-recommends \
     libbpf-dev \
     libelf-dev \
     libseccomp-dev \
+    libzstd-dev \
     llvm \
     pahole \
     pkg-config \
     protobuf-compiler \
-	  cargo \
+	cargo \
     zlib1g-dev
 
 echo "=== [3/6] Setting up Rust toolchain via rustup ==="
@@ -48,7 +50,7 @@ export CARGO_HOME="/opt/cargo"
 export PATH="${CARGO_HOME}/bin:${PATH}"
 
 if [[ ! -x "${CARGO_HOME}/bin/cargo" ]]; then
-    curl --proto '=https' --tlsv1.2 -sSf https://rustup.rs | sh -s -- -y --no-modify-path
+    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path
 else
     rustup update stable
 fi
@@ -57,7 +59,7 @@ cargo --version
 
 echo "=== [4/6] Cloning and building scx_lavd ==="
 rm -rf "${BUILD_DIR}"
-git clone --depth 1 https://github.com "${BUILD_DIR}"
+git clone --depth 1 https://github.com/sched-ext/scx "${BUILD_DIR}"
 cd "${BUILD_DIR}"
 
 cargo build --release -p scx_lavd
@@ -74,7 +76,7 @@ EOF
 cat << 'EOF' > "${SERVICE_FILE}"
 [Unit]
 Description=Start sched_ext CPU scheduler
-After=multi-user.target
+After=local-fs.target
 ConditionPathIsDirectory=/sys/kernel/sched_ext
 
 [Service]
@@ -97,6 +99,8 @@ systemctl enable --now scx.service
 sleep 2
 
 echo "=== Verification ==="
-systemctl --no-pager status scx.service
+systemctl --no-pager status scx.service || true
 echo "sched_ext state: $(cat /sys/kernel/sched_ext/state 2>/dev/null || echo 'unavailable')"
 echo "active scheduler: $(cat /sys/kernel/sched_ext/root/ops 2>/dev/null || echo 'none')"
+
+```
